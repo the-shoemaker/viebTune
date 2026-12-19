@@ -1,0 +1,4 @@
+module CAudio {
+    header "CAudio.h"
+    export *
+}

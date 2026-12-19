@@ -1,0 +1,109 @@
+import SwiftUI
+
+#if os(macOS)
+import AppKit
+typealias PlatformImage = NSImage
+#else
+import UIKit
+typealias PlatformImage = UIImage
+#endif
+
+extension PlatformImage {
+    static func from(_ image: CGImage) -> PlatformImage {
+        #if os(macOS)
+        NSImage(cgImage: image, size: .zero)
+        #else
+        UIImage(cgImage: image)
+        #endif
+    }
+}
+
+extension Image {
+    init(platform image: PlatformImage) {
+        #if os(macOS)
+        self.init(nsImage: image)
+        #else
+        self.init(uiImage: image)
+        #endif
+    }
+}
+
+/// For menu items that delete: menus would otherwise draw the symbol in the app's accent colour.
+struct TrashLabel: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Label { Text(title) } icon: {
+            #if os(macOS)
+            let symbol = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: [.systemRed]))
+            if let symbol { Image(nsImage: symbol) }
+            #else
+            if let symbol = UIImage(systemName: "trash")?.withTintColor(.systemRed, renderingMode: .alwaysOriginal) { Image(uiImage: symbol) }
+            #endif
+        }
+    }
+}
+
+@MainActor
+enum Platform {
+    static var reduceMotion: Bool {
+        #if os(macOS)
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #else
+        UIAccessibility.isReduceMotionEnabled
+        #endif
+    }
+
+    /// Worth keeping up to date: someone may be looking.
+    static var isInFront: Bool {
+        #if os(macOS)
+        NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
+        #else
+        UIApplication.shared.applicationState == .active
+        #endif
+    }
+
+    /// How big a page really is, for previews.
+    static var page: CGSize {
+        #if os(macOS)
+        let window = NSApp.windows.first { $0.toolbar != nil && $0.frame.width > 800 && $0.styleMask.contains(.resizable) }?.frame.size ?? CGSize(width: 1180, height: 760)
+        return CGSize(width: max(window.width - 220, 600), height: max(window.height - 52, 400))
+        #else
+        return UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.size }.first ?? CGSize(width: 390, height: 844)
+        #endif
+    }
+
+    /// How servers list this app in their dashboard and logs: "viebTune (Living Room Mac)".
+    nonisolated static let clientName: String = {
+        #if os(macOS)
+        let own = Host.current().localizedName ?? device
+        #else
+        let own = device // iOS keeps the real name to itself.
+        #endif
+        // Headers only take plain letters.
+        let plain = own.replacingOccurrences(of: "’", with: "'").folding(options: .diacriticInsensitive, locale: nil).unicodeScalars.filter { $0.isASCII && $0.value >= 32 && $0 != "\"" }
+        let text = String(String.UnicodeScalarView(plain)).trimmingCharacters(in: .whitespaces)
+        return "viebTune (\(text.isEmpty ? device : text))"
+    }()
+
+    #if os(macOS)
+    nonisolated static let name = "macOS", device = "Mac"
+    /// What uses up someone's data plan.
+    nonisolated static let mobileNet = "Hotspots", usualNet = "On Wi-Fi and Ethernet"
+    #else
+    nonisolated static let name = "iOS", device = "iPhone"
+    nonisolated static let mobileNet = "Mobile Data", usualNet = "On Wi-Fi"
+    #endif
+}
+
+/// Side margins of every page.
+#if os(macOS)
+let pageMargin: CGFloat = 28
+/// Titles start close under the buttons in the title bar.
+let pageTop: CGFloat = 2
+#else
+/// Lines up with the system's large titles.
+@MainActor let pageMargin: CGFloat = Platform.page.width < 414 ? 16 : 20
+let pageTop: CGFloat = 6
+#endif

@@ -1,0 +1,60 @@
+# Xcode project for the iPhone and iPad app. scripts/build-ios.sh generates and builds it outside this folder.
+name: viebTune
+options:
+  bundleIdPrefix: app.viebomatics
+  deploymentTarget: { iOS: "26.0" }
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  viebTune:
+    type: application
+    platform: iOS
+    sources:
+      - path: ../Sources/viebTune
+        excludes: [Mac]
+      - path: ../Sources/iOS
+      - path: ../Sources/CAudio
+        excludes: [include]
+      - path: ../Resources/AppIcon.icon
+        type: file
+        buildPhase: resources
+    info:
+      path: ${VIEBTUNE_BUILD_CACHE}/ios/Info.plist
+      properties:
+        CFBundleDisplayName: viebTune
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes: [{ CFBundleURLName: sign-in, CFBundleURLSchemes: [viebtune] }]
+        UIBackgroundModes: [audio]
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSLocalNetworkUsageDescription: viebTune plays music from the server on your network.
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true, NSAllowsLocalNetworking: true }
+        ITSAppUsesNonExemptEncryption: false
+    entitlements:
+      path: ${VIEBTUNE_BUILD_CACHE}/ios/viebTune.entitlements
+      properties:
+        # The karaoke model needs more than an app normally gets.
+        com.apple.developer.kernel.increased-memory-limit: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.viebomatics.viebOmatics
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_INCLUDE_PATHS: '"$(SRCROOT_REPO)/Sources/CAudio/include"'
+        SRCROOT_REPO: ${VIEBTUNE_ROOT}
+        # Decoding has to keep up in development builds too.
+        GCC_OPTIMIZATION_LEVEL: "2"
+        SWIFT_OPTIMIZATION_LEVEL: -O
+        "HEADER_SEARCH_PATHS[sdk=iphoneos*]": ['"$(SRCROOT_REPO)/Sources/CAudio/include"', "${VIEBTUNE_BUILD_CACHE}/ffmpeg-iphoneos/include"]
+        "HEADER_SEARCH_PATHS[sdk=iphonesimulator*]": ['"$(SRCROOT_REPO)/Sources/CAudio/include"', "${VIEBTUNE_BUILD_CACHE}/ffmpeg-iphonesimulator/include"]
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": ["${VIEBTUNE_BUILD_CACHE}/ffmpeg-iphoneos/lib"]
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": ["${VIEBTUNE_BUILD_CACHE}/ffmpeg-iphonesimulator/lib"]
+        OTHER_LDFLAGS: [-lavformat, -lavcodec, -lswresample, -lavutil]
+        "ARCHS[sdk=iphonesimulator*]": arm64

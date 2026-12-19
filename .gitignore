@@ -1,0 +1,28 @@
+# Build output (normally in ~/Library/Caches/viebTune-build, never here)
+.build/
+.swiftpm/
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+build/
+dist/
+*.app
+*.zip
+*.dmg
+
+# macOS
+.DS_Store
+
+# Design source files (may carry personal metadata)
+*.af
+*.afdesign
+
+# Never commit secrets
+*.p12
+*.p8
+*.cer
+*.mobileprovision
+__pycache__/
+
+# Local icon drafts
+design/

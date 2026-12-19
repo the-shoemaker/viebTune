@@ -1,0 +1,163 @@
+import SwiftUI
+
+struct TrackRow: View {
+    enum Style { case album, mixed }
+
+    let track: Item
+    let number: Int
+    let style: Style
+    var playlist: Item?
+    /// Narrow windows drop the album column, then the rating.
+    var width: CGFloat = 900
+    /// When it was played, in the history.
+    var time: Date?
+    /// In the history, only the newest play is the one going on now. The others keep their time.
+    var canBePlaying = true
+    /// The highest number in the list: the column is only as wide as that needs.
+    var highest = 99
+    let play: () -> Void
+    @State private var hovering = false
+    /// Rows get their menu when the pointer first reaches them: thousands of unused menus slow scrolling down.
+    @State private var touched = false
+    #if os(macOS)
+    private let isTouch = false
+    #else
+    private let isTouch = true
+    #endif
+    private var showsRatings: Bool { Extras.shared.ratings }
+    @Environment(\.sortedBy) private var sortedBy
+    private var told: String? { time != nil ? nil : sortedBy?.detail(track) ?? (Extras.shared.plays && (track.plays ?? 0) > 0 ? playCount(track.plays ?? 0) : nil) }
+    private var player: Player { .shared }
+    private var nav: Navigator { .shared }
+
+    /// On touch screens the whole row plays; the menu leads to the artist.
+    @ViewBuilder private var artist: some View {
+        if isTouch || !touched { Text(track.artistName).lineLimit(1) } else { ArtistLink(item: track) }
+    }
+
+    private func clock(_ time: Date) -> some View { Text(time, format: .dateTime.hour().minute()).font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).fixedSize() }
+    private var column: CGFloat { time != nil ? 40 : max(20, (CGFloat(String(highest).count) * rowFont * 0.64).rounded(.up)) }
+    private var gap: CGFloat { time != nil ? 12 : 8 }
+
+    var body: some View {
+        let isCurrent = canBePlaying && player.track?.ratingKey == track.ratingKey
+        HStack(spacing: 12) {
+            ZStack {
+                // Keeps its width, so the symbols stand in the middle of where the time was.
+                if let time { clock(time).hidden() }
+                if hovering {
+                    Button { isCurrent ? player.toggle() : play() } label: {
+                        Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 12)).frame(width: 20, height: 26, alignment: time == nil ? .leading : .center).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Play")
+                } else if isCurrent {
+                    SoundBars(playing: player.isPlaying && !player.isWaiting).frame(width: 18, height: 16)
+                } else if let time {
+                    clock(time)
+                } else {
+                    Text("\(number)").foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            .frame(width: column, alignment: .leading).padding(.trailing, gap - 12)
+            if style == .mixed { Artwork(path: track.thumb, pixels: 96, shape: .rounded(5)).frame(width: 36, height: 36) }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(track.title).fontWeight(isCurrent ? .semibold : .regular).foregroundStyle(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)).lineLimit(1)
+                if style == .mixed || (track.originalTitle != nil && track.originalTitle != track.grandparentTitle) {
+                    FadingLine(fact: width <= 520 ? told : nil, isColumn: true) { artist }.font(.system(size: rowFont - 1.5)).foregroundStyle(.secondary)
+                } else if width <= 520, let told { Text(told).font(.system(size: rowFont - 1.5)).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if style == .mixed, width > 620 {
+                Group { if touched { LinkText(track.albumName) { nav.open(track) } } else { Text(track.albumName).lineLimit(1) } }
+                    .foregroundStyle(.secondary)
+                    .frame(width: width * 0.28, alignment: .leading)
+            }
+            if width > 520, showsRatings {
+                let rated = LibraryStore.shared.stars(track) > 0
+                // Only built when there's something to see; most rows in a long list never need it.
+                Group { if rated || touched { Stars(item: track, size: 10).opacity(hovering || rated ? 1 : 0) } }.frame(width: 76, alignment: .trailing)
+            }
+            if width > 520, sortedBy != nil || Extras.shared.plays, time == nil { ColumnFact(told ?? "").font(.system(size: rowFont - 2)).foregroundStyle(.secondary).frame(width: 112, alignment: .trailing).transition(.opacity) }
+            ZStack { DownloadMark(item: track, size: isTouch ? 13 : 12) }.frame(width: width > 620 ? 16 : nil)
+            Text(track.seconds.clock).foregroundStyle(.secondary).monospacedDigit().frame(width: 46, alignment: .trailing)
+            if !isTouch, !touched { Color.clear.frame(width: 22, height: 22) } else {
+            Menu { FadeInItem(play: play); MixItem(song: track); ItemMenu(item: track, playlist: playlist) } label: { Image(systemName: "ellipsis").frame(width: 22, height: 22).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .opacity(hovering || isTouch ? 1 : 0)
+                .foregroundStyle(isTouch ? .secondary : .primary)
+                .accessibilityLabel("More")
+            }
+        }
+        .font(.system(size: rowFont))
+        .opacity(player.isAvailable(track) ? 1 : 0.35)
+        .padding(.horizontal, isTouch ? 0 : 10)
+        .frame(height: (style == .mixed ? 48 : 40) + (isTouch ? 8 : 0))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(hovering ? 0.07 : 0)))
+        .overlay(alignment: .bottom) { RowLine(hidden: hovering).padding(.leading, column + gap + (style == .mixed ? 48 : 0) + rowInset).padding(.trailing, rowInset) }
+        .contentShape(Rectangle())
+        .pageHover { hovering = $0; if $0 { touched = true } }
+        .onTapGesture(count: isTouch ? 1 : 2) { if !player.pressedAgain(track) { play() } }
+        .itemMenu {
+            Button("Play", systemImage: "play", action: play)
+            FadeInItem(play: play)
+            MixItem(song: track)
+            ItemMenu(item: track, playlist: playlist)
+        }
+        .modifier(DragSong(key: track.ratingKey, on: touched))
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(.default, play)
+        .modifier(RowSwipes(item: track, playlist: playlist))
+    }
+}
+
+struct TrackList: View {
+    let tracks: [Item]
+    /// The whole list when `tracks` is only what was found in it: that's what plays.
+    var all: [Item]?
+    let style: TrackRow.Style
+    var context: String?
+    /// Shown in the queue: "From …".
+    var title: String?
+    var playlist: Item?
+    var times: [Date]?
+    /// For lists where a song can appear twice.
+    var ids: [UUID]?
+    @State private var width: CGFloat = 900
+
+    private struct Row: Identifiable { let id: String; let index: Int }
+
+    var body: some View {
+        let discs = Set(tracks.map { $0.discNumber ?? 1 })
+        let highest = max(tracks.count, style == .album ? tracks.compactMap(\.index).max() ?? 0 : 0)
+        Group {
+            // Short ones all at once: then they can open and close smoothly.
+            if tracks.count <= 30 { VStack(alignment: .leading, spacing: 0) { rows(discs, highest) } } else { LazyVStack(alignment: .leading, spacing: 0) { rows(discs, highest) } }
+        }
+        .measuresWidth { width = $0 }
+        // The text starts where everything else on the page does, only the highlight reaches out.
+        .padding(.horizontal, -rowInset)
+    }
+
+    private func rows(_ discs: Set<Int>, _ highest: Int) -> some View {
+            ForEach(tracks.indices.map { Row(id: ids?[$0].uuidString ?? tracks[$0].id, index: $0) }) { row in
+                let i = row.index, track = tracks[i]
+                if style == .album, discs.count > 1, i == 0 || tracks[i - 1].discNumber != track.discNumber {
+                    Text("Disc \(track.discNumber ?? 1)").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                        .padding(.leading, rowInset).padding(.top, i == 0 ? 0 : 16).padding(.bottom, 4)
+                }
+                TrackRow(track: track, number: style == .album ? track.index ?? i + 1 : i + 1, style: style, playlist: playlist, width: width, time: times?[i], highest: highest) {
+                    Player.shared.play(all ?? tracks, startingAt: all?.firstIndex(of: track) ?? i, shuffled: style == .album ? false : nil, context: context, title: title ?? playlist?.title)
+                }
+                .transition(.opacity)
+            }
+    }
+}
+
+struct DragSong: ViewModifier {
+    let key: String, on: Bool
+    func body(content: Content) -> some View {
+        if on { content.draggable("plex:\(key)") } else { content }
+    }
+}
