@@ -1,10 +1,13 @@
-#if os(macOS)
 import SwiftUI
 
-/// What the sidebar shows and in which order.
+/// What the sidebar shows and in which order, on the Mac and on a big iPad window.
 @MainActor @Observable
 final class SidebarLayout {
     static let shared = SidebarLayout()
+    #if os(iOS)
+    /// Only a big window has a sidebar.
+    var isThere = false
+    #endif
 
     struct Entry: Identifiable, Equatable {
         let id: String, title: String, symbol: String, route: Route
@@ -64,7 +67,7 @@ final class SidebarLayout {
         case .pinned: pins.compactMap { item in
             Route(item).map { Entry(id: "pin \(item.kind.rawValue) \(item.ratingKey)", title: item.title, symbol: item.kind == .artist ? "music.microphone" : item.kind == .album ? "square.stack" : "rectangle.stack", route: $0, pin: item) } }
         case .playlists: (store.playlists ?? []).map { p in
-            Entry(id: "playlist " + p.ratingKey, title: p.parentTitle.map { "\(p.title) – \($0)" } ?? p.title, symbol: p.smart ? "gearshape" : "music.note.list", route: .playlist(id: p.ratingKey), playlist: p) }
+            Entry(id: "playlist " + p.ratingKey, title: p.parentTitle.map { "\(p.title) (\($0))" } ?? p.title, symbol: p.smart ? "gearshape" : "music.note.list", route: .playlist(id: p.ratingKey), playlist: p) }
         }
         let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
         return natural.enumerated().sorted { (place[$0.element.id] ?? .max, $0.offset) < (place[$1.element.id] ?? .max, $1.offset) }.map(\.element)
@@ -89,4 +92,3 @@ final class SidebarLayout {
         order = order.filter { !mine.contains($0) } + ids
     }
 }
-#endif

@@ -418,6 +418,7 @@ struct MergedClient: MusicClient {
         return id
     }
     func rename(_ list: Item, to title: String) async throws { let l = try self.list(list.ratingKey); try await l.client.rename(plain(list), to: title) }
+    func setPicture(_ jpeg: Data, of list: Item) async throws { let l = try self.list(list.ratingKey); try await l.client.setPicture(jpeg, of: plain(list)) }
     func add(_ tracks: [String], toPlaylist id: String) async throws {
         let l = try list(id), songs = try await match(tracks, on: l.tag)
         try await l.client.add(songs.found, toPlaylist: l.id)

@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8">
+<!-- One App Store picture: a real screenshot in a plain frame, on the colours of the song that's playing in it.
+     ?w=1320&h=2868&shot=…&text=…&device=phone|duo|duo-open|pad&n=1&of=6 (the light wanders from one picture to the next) -->
+<style>
+  * { margin: 0; box-sizing: border-box }
+  body { position: relative; overflow: hidden; background: #14241f; color: #fff; font-family: -apple-system, system-ui, sans-serif }
+  .light { position: absolute; top: 0; height: 100%; background:
+    radial-gradient(38% 62% at 4% 100%, #0d5a56, transparent 72%), radial-gradient(30% 60% at 30% 0%, #8a6420, transparent 70%),
+    radial-gradient(26% 50% at 52% 96%, #0d5a56, transparent 72%), radial-gradient(28% 58% at 80% 2%, #7a4a22, transparent 70%), radial-gradient(24% 50% at 100% 100%, #4d4214, transparent 74%) }
+  h1 { position: absolute; left: 0; right: 0; text-align: center; font-weight: 700; letter-spacing: -.035em; line-height: 1.04; white-space: nowrap }
+  .device { position: absolute; left: 50%; translate: -50% 0; background: #0b0b0c; box-shadow: 0 .06em .16em #0008, 0 0 0 .002em #ffffff30 }
+  .device img { display: block; width: 100% }
+</style>
+<div class="light"></div><h1></h1><div class="device"><img></div>
+<script>
+  const q = new URLSearchParams(location.search), w = +q.get('w'), h = +q.get('h'), kind = q.get('device'), across = w > h, wide = w / h > .62
+  const $ = s => document.querySelector(s), px = n => n + 'px'
+  document.body.style.cssText = `width:${w}px;height:${h}px`
+  $('.light').style.cssText = `width:${w * +q.get('of')}px;left:${-w * (+q.get('n') - 1)}px`
+  const title = $('h1'), size = across ? h * .078 : w * (wide ? .078 : .112), above = h * (across ? .055 : wide ? .042 : .05), room = size * 1.04 * (across ? 1 : 2)
+  title.style.cssText = `font-size:${size}px;padding:0 ${w * .06}px`
+  title.innerHTML = q.get('text').replace('|', across ? ' ' : '<br>') // one line is enough on an iPad on its side
+  // Never a third line: a long headline gets a little smaller instead.
+  const reach = document.createRange(); reach.selectNodeContents(title)
+  title.style.fontSize = px(size * Math.min(1, w * .9 / reach.getBoundingClientRect().width))
+  // A short headline sits in the middle of the room for two lines.
+  title.style.top = px(above + (room - title.offsetHeight) / 2)
+  const frame = across ? w * .8 : { phone: .82, duo: .74, 'duo-open': .8, pad: .82 }[kind] * w
+  const radius = across ? frame * .027 : { phone: .165, duo: .1, 'duo-open': .055, pad: .036 }[kind] * frame, edge = frame * (across ? .012 : kind === 'phone' ? .022 : .016)
+  $('.device').style.cssText = `font-size:${w}px;width:${frame}px;padding:${edge}px;border-radius:${radius}px;top:${above + room + h * (across ? .045 : .03)}px`
+  const shot = $('.device img'); shot.src = q.get('shot'); shot.style.borderRadius = px(radius - edge)
+</script>

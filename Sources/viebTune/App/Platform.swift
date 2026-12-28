@@ -67,13 +67,17 @@ enum Platform {
         #endif
     }
 
+    #if os(iOS)
+    /// Beside the sidebar, once a page has been laid out there.
+    static var room: CGSize?
+    #endif
     /// How big a page really is, for previews.
     static var page: CGSize {
         #if os(macOS)
         let window = NSApp.windows.first { $0.toolbar != nil && $0.frame.width > 800 && $0.styleMask.contains(.resizable) }?.frame.size ?? CGSize(width: 1180, height: 760)
         return CGSize(width: max(window.width - 220, 600), height: max(window.height - 52, 400))
         #else
-        return UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.size }.first ?? CGSize(width: 390, height: 844)
+        return room ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene).map { $0.windows.first?.bounds.size ?? $0.screen.bounds.size } }.first ?? CGSize(width: 390, height: 844)
         #endif
     }
 
@@ -113,7 +117,8 @@ let pageMargin: CGFloat = 28
 /// Titles start close under the buttons in the title bar.
 let pageTopRoom: CGFloat = 2
 #else
-/// Lines up with the system's large titles.
-@MainActor let pageMargin: CGFloat = Platform.page.width < 414 ? 16 : 20
+/// Lines up with the system's large titles, and leaves more room beside them in a big window.
+@MainActor var pageMargin = margin(for: Platform.page.width)
+func margin(for width: CGFloat) -> CGFloat { width < 414 ? 16 : width < 700 ? 20 : 28 }
 let pageTopRoom: CGFloat = 6
 #endif

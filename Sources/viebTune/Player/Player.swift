@@ -139,7 +139,7 @@ final class Player {
         Haptics.tap()
         begin(tracks, startingAt: start, shuffled: shuffled, context: context, title: title)
     }
-    private func begin(_ tracks: [Item], startingAt start: Int? = nil, shuffled: Bool? = nil, context: String? = nil, title: String? = nil) {
+    private func begin(_ tracks: [Item], startingAt start: Int? = nil, shuffled: Bool? = nil, context: String? = nil, title: String? = nil, radio: Item? = nil) {
         let playable = tracks.filter { $0.part != nil }
         guard !playable.isEmpty else { LibraryStore.shared.notice = say("There’s nothing to play here."); return }
         let wanted = start.flatMap { tracks.indices.contains($0) ? tracks[$0] : nil }
@@ -168,9 +168,40 @@ final class Player {
         queue.insert(contentsOf: mine, at: first + 1)
         contextID = context
         contextTitle = title
+        self.radio = radio
+        if radio != nil { repeatMode = .off }
         undoable = nil
         failures = 0
+        // At the same place as the song before, it's another one all the same.
+        let isSamePlace = index == first
         go(to: first)
+        if isSamePlace { lookAhead() }
+    }
+
+    // MARK: Radio
+
+    /// The song everything goes by, for as long as you listen. Nil once something else is started.
+    private(set) var radio: Item?
+
+    /// More like this song, or like one by this artist or from this album, without an end.
+    func startRadio(from item: Item) {
+        Haptics.tap()
+        Task {
+            var song = item
+            if item.kind != .track {
+                do {
+                    guard let one = try await LibraryStore.shared.tracks(for: item).filter({ $0.part != nil && isAvailable($0) }).randomElement() else { LibraryStore.shared.notice = say("There’s nothing to play here."); return }
+                    song = one
+                } catch { LibraryStore.shared.notice = error.localizedDescription; return }
+            }
+            let title = say("Radio: \(item.title)")
+            guard let index, isPlaying, queue[index].track.ratingKey == song.ratingKey else { begin([song], shuffled: false, title: title, radio: song); return }
+            // It's playing already. It goes on, and only what follows is new.
+            extending?.cancel(); extending = nil
+            radio = song; contextID = nil; contextTitle = title; shuffle = false; repeatMode = .off; originalOrder = [queue[index].id]
+            withAnimation(.smooth(duration: 0.35)) { setUpcoming(upcoming.filter { $0.source == .user }) }
+            LibraryStore.shared.notice = say("Songs like this one follow from here on.")
+        }
     }
 
     /// Loads the songs of an album, artist, playlist… and plays them.
@@ -282,7 +313,10 @@ final class Player {
         if kept.count < upcoming.count { setUpcoming(kept, undo: true) }
     }
 
-    func clear(_ source: Source) { setUpcoming(upcoming.filter { $0.source != source }, undo: true) }
+    func clear(_ source: Source) {
+        if source == .context { radio = nil }
+        setUpcoming(upcoming.filter { $0.source != source }, undo: true)
+    }
 
     /// Puts a song that's already waiting into a section, where it was dropped.
     func place(_ id: UUID, in source: Source, at position: Int) {
@@ -373,7 +407,7 @@ final class Player {
     func clear() {
         reportEnd(at: position)
         audio.stop()
-        queue = []; index = nil; isPlaying = false; isWaiting = false; loaded = false; resumeAt = 0; contextID = nil; contextTitle = nil; history = []; past = []; played = []; session = []; undoable = nil
+        queue = []; index = nil; isPlaying = false; isWaiting = false; loaded = false; resumeAt = 0; contextID = nil; contextTitle = nil; radio = nil; history = []; past = []; played = []; session = []; undoable = nil
         Preloader.shared.update([], connectionIsIdle: { false })
         stateChanged()
         save()
@@ -755,7 +789,7 @@ final class Player {
 
     /// What follows the current song on its own.
     private var nextEntry: Entry? {
-        guard let index else { return nil }
+        guard let index, !SleepTimer.shared.waitsForSongEnd else { return nil }
         if repeatMode == .one { return repeated(queue[index]) }
         if let i = following(index) { return queue[i] }
         guard repeatMode == .all, queue.indices.contains(beginning) else { return nil }
@@ -770,6 +804,8 @@ final class Player {
         return Entry(id: id, track: entry.track, from: entry.from)
     }
     private var again: (of: UUID, id: UUID)?
+
+    func sleepChanged() { if index != nil { queueChanged() } }
 
     private func queueChanged() {
         updateLockButton()
@@ -846,11 +882,13 @@ final class Player {
 
     private func extendIfNeeded() {
         refreshAutoplayIfStale()
-        let seeds = autoplaySeeds
-        guard autoplay, repeatMode == .off, extending == nil, upcoming.count < 3, let seed = seeds.last ?? current?.track,
+        let radio = radio
+        // A radio goes by its first song, and a little by one it found itself, or it would run out of ideas.
+        let seeds = radio.map { first in [queue.filter { $0.source == .context && $0.track.ratingKey != first.ratingKey }.randomElement()?.track, first].compactMap { $0 } } ?? autoplaySeeds
+        guard autoplay || radio != nil, repeatMode == .off, extending == nil, upcoming.count < 3, let seed = seeds.last ?? current?.track,
               let client, let albums = LibraryStore.shared.albums else { return }
         let heard = Set((queue + history).map(\.track.ratingKey)), queued = queue.map(\.track)
-        let after = Autoplay.AfterAlbum.chosen, portion = Autoplay.Portion.chosen, albumSeed = after == .similar ? nil : albumSeed
+        let after = Autoplay.AfterAlbum.chosen, portion = radio == nil ? Autoplay.Portion.chosen : .songs, albumSeed = after == .similar || radio != nil ? nil : albumSeed
         let context = contextID
         extending = Task {
             var found: [Item] = []
@@ -863,12 +901,14 @@ final class Player {
             guard !Task.isCancelled else { return }
             extending = nil
             autoplayFoundNothing = found.isEmpty
-            guard autoplay, repeatMode == .off, index != nil, !found.isEmpty else { return }
+            guard autoplay || radio != nil, repeatMode == .off, index != nil, !found.isEmpty else { return }
             // Something else was started meanwhile.
-            guard context == contextID else { extendIfNeeded(); return }
+            guard context == contextID, radio?.ratingKey == self.radio?.ratingKey else { extendIfNeeded(); return }
             let here = Set(queue.map(\.track.ratingKey))
             autoplayBasis = seed.ratingKey
-            withAnimation(.smooth(duration: 0.35)) { setUpcoming(upcoming + found.filter { !here.contains($0.ratingKey) }.map { Entry(track: $0, from: .autoplay) }) }
+            let new = found.filter { !here.contains($0.ratingKey) }.map { Entry(track: $0, from: radio == nil ? .autoplay : .context) }
+            if radio != nil { originalOrder += new.map(\.id) }
+            withAnimation(.smooth(duration: 0.35)) { setUpcoming(upcoming + new) }
         }
     }
 
@@ -902,7 +942,8 @@ final class Player {
         case .ended:
             if let current { addToHistory(current) }
             reportEnd(at: duration)
-            stopAtEnd()
+            // The next song is ready, but doesn't start.
+            if SleepTimer.shared.songEnded(), let index, let next = repeatMode == .one ? index : following(index) { go(to: next, play: false) } else { stopAtEnd() }
         case .stalled(let waiting):
             setWaiting(waiting)
             if waiting { checkStall() }
@@ -1134,7 +1175,7 @@ final class Player {
         var queue: [Entry]; var index: Int?; var position: Double; var order: [UUID]
         var shuffle: Bool; var repeatMode: Repeat; var context: String?; var server: String?
         var title: String?; var history: [Entry]?
-        var past: [Entry]?; var played: Set<UUID>?; var session: Set<UUID>?
+        var past: [Entry]?; var played: Set<UUID>?; var session: Set<UUID>?; var radio: Item?
     }
 
     private static let file: URL = {
@@ -1146,7 +1187,7 @@ final class Player {
     func save() {
         guard !AppInfo.isDemo else { return }
         let saved = Saved(queue: queue, index: index, position: position, order: originalOrder, shuffle: shuffle, repeatMode: repeatMode,
-                          context: contextID, server: "all", title: contextTitle, history: history, past: past, played: played, session: session)
+                          context: contextID, server: "all", title: contextTitle, history: history, past: past, played: played, session: session, radio: radio)
         Self.writer.async { if let data = try? JSONEncoder().encode(saved) { try? data.write(to: Self.file, options: .atomic) } }
         savePlace()
     }
@@ -1176,6 +1217,7 @@ final class Player {
         repeatMode = saved.repeatMode
         contextID = saved.context.map { id in tag.map { MergedClient.add($0, to: id) } ?? id }
         contextTitle = saved.title
+        radio = saved.radio
         history = (saved.history ?? []).map(update)
         past = (saved.past ?? []).map(update)
         played = saved.played ?? []

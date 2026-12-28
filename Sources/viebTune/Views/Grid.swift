@@ -182,11 +182,11 @@ struct CoverSize: RawRepresentable, Equatable {
     /// How many of this size fit beside each other, like the grid counts.
     func perRow(_ inner: CGFloat) -> Int { max(1, Int((inner + spacing) / (width + spacing))) }
     #if os(iOS)
-    /// On a phone only these make a difference: 5, 4, 3 or 2 in a row, each as big as fits.
-    @MainActor static let steps: [CoverSize] = {
+    /// On a phone only these make a difference: 5, 4, 3 or 2 in a row, each as big as fits. An iPad has room for more.
+    @MainActor static var steps: [CoverSize] {
         let page = Platform.page, inner = min(page.width, page.height) - 2 * pageMargin
-        return [5, 4, 3, 2].compactMap { count in stride(from: Int(range.upperBound), through: Int(range.lowerBound), by: -1).lazy.map(CoverSize.init).first { $0.perRow(inner) == count } }
-    }()
+        return (2...(inner < 480 ? 5 : CoverSize(rawValue: Int(range.lowerBound)).perRow(inner))).reversed().compactMap { count in stride(from: Int(range.upperBound), through: Int(range.lowerBound), by: -1).lazy.map(CoverSize.init).first { $0.perRow(inner) == count } }
+    }
     /// The step this size looks like.
     @MainActor var step: Int {
         let page = Platform.page, inner = min(page.width, page.height) - 2 * pageMargin, mine = perRow(inner)
@@ -356,9 +356,9 @@ struct LetterSection: Identifiable {
     var items: [Item]
     var id: String { letter }
 
-    /// Nil when the order isn't alphabetical, or the list is short enough to see at a glance.
-    static func parts(of items: [Item], by order: SortOrder) -> [LetterSection]? {
-        guard order == .title || order == .artist, items.count > (AppInfo.isDemo ? 8 : 24) else { return nil }
+    /// Nil when the order isn't alphabetical, or the list is short enough to see at a glance. On a wide page that's a longer one: a cover or two for each letter would leave it half empty.
+    @MainActor static func parts(of items: [Item], by order: SortOrder) -> [LetterSection]? {
+        guard order == .title || order == .artist, items.count > (AppInfo.isDemo ? 8 : 24) * (Platform.page.width > 700 ? 4 : 1) else { return nil }
         var parts: [LetterSection] = [], places: [String: Int] = [:]
         for item in items {
             let letter = SortOrder.letter(order == .artist ? item.artistName : item.sortKey).letter

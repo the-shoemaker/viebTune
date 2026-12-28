@@ -105,13 +105,13 @@ enum HTTP {
     }
 
     @discardableResult
-    static func data(_ method: String = "GET", _ url: URL?, headers: [String: String], timeout: TimeInterval? = nil, body: Data? = nil, over session: URLSession = session) async throws -> Data {
+    static func data(_ method: String = "GET", _ url: URL?, headers: [String: String], timeout: TimeInterval? = nil, body: Data? = nil, type: String = "application/json", over session: URLSession = session) async throws -> Data {
         guard let url else { throw PlexError.badResponse }
         var request = URLRequest(url: url)
         request.httpMethod = method
         if let timeout { request.timeoutInterval = timeout }
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
-        if let body { request.httpBody = body; request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if let body { request.httpBody = body; request.setValue(type, forHTTPHeaderField: "Content-Type") }
         // Reading again after a dropped connection is harmless, changing something twice isn't.
         var attempt = 0
         while true {
@@ -435,6 +435,9 @@ struct PlexClient: MusicClient {
     func rename(_ list: Item, to title: String) async throws {
         if list.kind == .collection { try await send("PUT", "/library/metadata/\(list.ratingKey)", [("title.value", title), ("title.locked", "1")]) }
         else { try await send("PUT", "/playlists/\(list.ratingKey)", [("title", title)]) }
+    }
+    func setPicture(_ jpeg: Data, of list: Item) async throws {
+        try await HTTP.data("POST", HTTP.url(baseURL + "/library/metadata/\(list.ratingKey)/posters"), headers: headers, body: jpeg, type: "image/jpeg")
     }
     func delete(_ list: Item) async throws { try await send("DELETE", (list.kind == .collection ? "/library/collections/" : "/playlists/") + list.ratingKey) }
     func add(_ tracks: [String], toPlaylist id: String) async throws {

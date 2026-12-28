@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8">
+<!-- App Store header and search picture: covers standing in a row like records in a crate, the words in the middle.
+     ?w=3840&h=1646&text=…&size=250&wide=1600 (the words never get wider)&y=823 (their middle)&side=900 (a cover)&room=1800 (free in the middle) -->
+<style>
+  * { margin: 0; box-sizing: border-box }
+  body { position: relative; overflow: hidden; color: #fff; font-family: -apple-system, system-ui, sans-serif; background:
+    radial-gradient(45% 90% at 8% 100%, #0d5a56, transparent 72%), radial-gradient(45% 95% at 96% 0%, #8a6420, transparent 70%), #14241f }
+  .stage { position: absolute; inset: 0; perspective: 3200px; perspective-origin: 50% 50% }
+  .cover { position: absolute; background-size: cover; border-radius: 22px; box-shadow: 0 50px 110px #000a, 0 0 0 2px #ffffff14 }
+  h1 { position: absolute; left: 50%; translate: -50% -50%; width: max-content; text-align: center; font-weight: 700; letter-spacing: -.04em; line-height: 1.02 }
+</style>
+<div class="stage"></div><h1></h1>
+<script>
+  const q = new URLSearchParams(location.search), n = k => +q.get(k), w = n('w'), h = n('h'), side = n('side'), y = n('y')
+  document.body.style.cssText = `width:${w}px;height:${h}px`
+  const covers = [['05', '11', '02', '17', '08'], ['01', '14', '20', '09', '23']], stage = document.querySelector('.stage')
+  covers.forEach((row, i) => row.forEach((name, k) => {
+    const c = document.createElement('div'), way = i ? 1 : -1
+    c.className = 'cover'
+    const middle = w / 2 + way * (n('room') / 2 + side * .25 + k * side * .3)
+    c.style.cssText = `width:${side}px;height:${side}px;left:${middle - side / 2}px;top:${y - side / 2}px;z-index:${9 - k};background-image:linear-gradient(#0000,#0000),url(../../scripts/dev/demo/covers/${name}.jpg);transform:rotateY(${-way * 64}deg);filter:brightness(${1 - k * .13})`
+    stage.append(c)
+  }))
+  const title = document.querySelector('h1'); title.innerHTML = q.get('text').replaceAll('|', '<br>'); title.style.cssText = `font-size:${n('size')}px;top:${y}px`
+  if (title.offsetWidth > n('wide')) title.style.fontSize = n('size') * n('wide') / title.offsetWidth + 'px'
+</script>

@@ -96,6 +96,7 @@ private struct Detail: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .overlay(alignment: .bottom) { SelectionBar().padding(.bottom, PlayerBar.height + 12).padding(.trailing, open && room.page ? panel : 0) }
         .overlay(alignment: .bottom) { if !stage { PlayerBar(space: space, total: width, inset: open && room.page ? panel : 0).transition(.opacity) } }
         .animation(Navigator.panelMotion, value: room)
         // Whatever a page would like to have: it never makes itself wider than the window.

@@ -989,3 +989,24 @@
 "Pin to Sidebar" = "In die Seitenleiste";
 "Nothing pinned yet" = "Noch nichts angeheftet";
 "Albums, artists and collections you want close by: choose Pin to Sidebar in their menu." = "Alben, Künstler und Sammlungen, die du zur Hand haben willst: Wähl in ihrem Menü «In die Seitenleiste».";
+
+/* Radio, sleep timer, choosing several songs, playlist pictures */
+"Start Radio" = "Radio starten";
+"Radio: %@" = "Radio: %@";
+"Songs like this one follow from here on." = "Ab jetzt folgen ähnliche Songs.";
+"Sleep Timer" = "Sleep-Timer";
+"Stops at %@" = "Stoppt um %@";
+"Stops After This Song" = "Stoppt nach diesem Song";
+"In %lld Minutes" = "In %lld Minuten";
+"After This Song" = "Nach diesem Song";
+"The music fades out at %@." = "Um %@ wird die Musik ausgeblendet.";
+"The music stops after this song." = "Nach diesem Song hört die Musik auf.";
+"Select" = "Auswählen";
+"Select All" = "Alle auswählen";
+"More for these songs" = "Mehr für diese Songs";
+"Removed %lld songs from “%@”" = "%1$lld Songs aus «%2$@» entfernt";
+"%@ are back" = "%@ sind wieder da";
+"Change Picture" = "Bild ändern";
+"Choose another picture, or drop one here" = "Anderes Bild wählen oder hierher ziehen";
+"This picture can’t be opened." = "Dieses Bild lässt sich nicht öffnen.";
+"Turn Off" = "Ausschalten";

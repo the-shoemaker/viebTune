@@ -21,6 +21,12 @@ final class PlayerCard {
     var cover: CGRect = .zero
     /// The small player on the screen.
     var dock: CGRect = .zero
+    /// A big window has room for the timeline and all the buttons, like on the Mac.
+    var isWide: Bool { SidebarLayout.shared.isThere && !isInline && dock.width >= 560 }
+    static let wideHeight: CGFloat = 62
+    /// The small player's cover, within it.
+    var small: CGRect { let side: CGFloat = isWide ? min(dock.height - 14, 46) : 32; return CGRect(x: isWide ? 14 : 12, y: (dock.height - side) / 2, width: side, height: side) }
+    var smallRadius: CGFloat { isWide ? 8 : 6 }
 
     /// What's on the screen right now, also in the middle of an animation.
     @ObservationIgnored fileprivate(set) var shown: CGFloat = 0 { didSet {
@@ -282,7 +288,7 @@ private struct GrowingCard: View, @preconcurrency Animatable {
         let cover = coverFrame(scale, frame)
         return ZStack(alignment: .top) {
             Rectangle().fill(.regularMaterial)
-            MiniPlayer(isCopy: true, aside: max(cover.maxX - 44, 0)).frame(width: max(frame.width, 1), height: max(dock.height, 1)).offset(y: max(cover.midY - dock.height / 2, 0)).opacity(shown)
+            MiniPlayer(isCopy: true, aside: max(cover.maxX - card.small.maxX, 0)).frame(width: max(frame.width, 1), height: max(dock.height, 1)).offset(y: max(cover.midY - dock.height / 2, 0)).opacity(shown)
         }
         .foregroundStyle(Color.primary)
         .environment(\.colorScheme, card.pageScheme)
@@ -293,7 +299,7 @@ private struct GrowingCard: View, @preconcurrency Animatable {
     /// From the page to its place in the small player. It keeps its size while the card's lower edge comes up, and from there on fills what's left of the card:
     /// smaller than that, there would be nothing but empty space below it.
     private func coverFrame(_ scale: CGFloat, _ frame: CGRect) -> CGRect {
-        let big = card.cover, small = CGRect(x: 12, y: (dock.height - 32) / 2, width: 32, height: 32)
+        let big = card.cover, small = card.small
         guard big.width > 1 else { return small }
         func between(_ a: CGFloat, _ b: CGFloat, _ x: CGFloat) -> CGFloat { a + (b - a) * x }
         let top = between(small.minY, big.minY * scale, Self.ramp(open, 0, 0.95)), below = between(small.minY, 24, min(open * 3, 1))
@@ -306,7 +312,7 @@ private struct GrowingCard: View, @preconcurrency Animatable {
         let at = coverFrame(scale, frame), x = Self.ramp(open, 0.1, 1)
         return Artwork(path: Player.shared.track?.thumb, pixels: 1200, shape: .rounded(0))
             .frame(width: at.width, height: at.height)
-            .clipShape(.rect(cornerRadius: 6 + ((card.cover.width < 100 ? 8 : 14) * scale - 6) * x, style: .continuous))
+            .clipShape(.rect(cornerRadius: card.smallRadius + ((card.cover.width < 100 ? 8 : 14) * scale - card.smallRadius) * x, style: .continuous))
             .shadow(color: .black.opacity(0.35 * x), radius: 18 * x, y: 10 * x)
             .position(x: at.midX, y: at.midY)
             .allowsHitTesting(false)

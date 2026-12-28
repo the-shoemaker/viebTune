@@ -1,4 +1,7 @@
+import ImageIO
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What can be opened for a playlist, over whatever page is there.
 enum PlaylistSheet: Identifiable {
@@ -73,7 +76,7 @@ struct AddToPlaylistMenu: View {
 
 extension Item {
     /// With its server behind it, where there are several.
-    var listed: String { parentTitle.map { "\(title) – \($0)" } ?? title }
+    var listed: String { parentTitle.map { "\(title) (\($0))" } ?? title }
 }
 
 private struct PlaylistChooser: View {
@@ -162,12 +165,14 @@ struct PlaylistEditor: View {
     @State private var problem: String?
     @State private var isSaving = false
     @State private var asked: Question?
+    /// A new picture, ready to be sent.
+    @State private var picture: Data?
     @FocusState private var naming: Bool
     private var store: LibraryStore { .shared }
 
     init(playlist: Item) { self.playlist = playlist; _name = State(initialValue: playlist.title) }
 
-    private var isChanged: Bool { LibraryStore.name(name) ?? playlist.title != playlist.title || (before != nil && rows != before) }
+    private var isChanged: Bool { LibraryStore.name(name) ?? playlist.title != playlist.title || (before != nil && rows != before) || picture != nil }
 
     var body: some View {
         frame
@@ -192,6 +197,8 @@ struct PlaylistEditor: View {
                 } else if rows.isEmpty { Text(before?.isEmpty == true ? "Nothing in it yet." : "All songs are taken out. The music itself stays.").foregroundStyle(.secondary) }
             }
         } below: {
+            HStack(alignment: .top, spacing: 14) {
+            PlaylistPicture(now: playlist.thumb, new: $picture, side: 64)
             VStack(alignment: .leading, spacing: 10) {
                 TextField("Name", text: $name).textFieldStyle(.plain).font(.system(size: 14, weight: .semibold)).focused($naming).onSubmit { naming = false }
                     .padding(.horizontal, 12).frame(height: 36)
@@ -199,6 +206,7 @@ struct PlaylistEditor: View {
                     .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(naming ? 0.22 : 0)) }
                 if let problem, before != nil { Text(problem).font(.system(size: 12)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
                 else if rows.count > 1 { Text("Drag songs to change their order.").font(.system(size: 12)).foregroundStyle(.secondary) }
+            }
             }
         } extra: {
             if isSaving { ProgressView().controlSize(.small) }
@@ -211,7 +219,13 @@ struct PlaylistEditor: View {
     private var frame: some View {
         NavigationStack {
             List(selection: $chosen) {
-                Section { TextField("Name", text: $name).focused($naming).font(.scaled(size: rowFont + 2, weight: .semibold)).submitLabel(.done).onSubmit { naming = false } }
+                Section {
+                    HStack(spacing: 14) {
+                        PlaylistPicture(now: playlist.thumb, new: $picture, side: 72)
+                        TextField("Name", text: $name).focused($naming).font(.scaled(size: rowFont + 2, weight: .semibold)).submitLabel(.done).onSubmit { naming = false }
+                    }
+                    .selectionDisabled()
+                }
                 if let problem, before == nil {
                     Section { VStack(spacing: 12) { Text(problem).foregroundStyle(.secondary).multilineTextAlignment(.center); Button("Try Again") { self.problem = nil; Task { await load() } } }.frame(maxWidth: .infinity).padding(.vertical, 40) }
                 } else if before == nil {
@@ -286,7 +300,7 @@ struct PlaylistEditor: View {
         guard isChanged else { return dismiss() }
         isSaving = true; problem = nil
         Task {
-            let worked = await store.edit(playlist, title: name, from: (before ?? []).map(\.track), to: rows.map(\.track))
+            let worked = await store.edit(playlist, title: name, from: (before ?? []).map(\.track), to: rows.map(\.track), picture: picture)
             isSaving = false
             if worked { Haptics.drop(); dismiss() } else {
                 problem = store.notice ?? say("That didn’t work.")
@@ -294,6 +308,77 @@ struct PlaylistEditor: View {
                 if let now = try? await AnswerCache.$fresh.withValue(true, operation: { try await store.client?.tracks(ofPlaylist: playlist.ratingKey) }), !now.isEmpty { before = now.map { Row(id: $0.id, track: $0) } }
             }
         }
+    }
+}
+
+/// The playlist's picture, and a way to another one. It's sent together with everything else.
+struct PlaylistPicture: View {
+    let now: String?
+    @Binding var new: Data?
+    let side: CGFloat
+    @State private var shown: PlatformImage?
+    #if os(macOS)
+    @State private var isChoosing = false
+    #else
+    @State private var chosen: PhotosPickerItem?
+    #endif
+
+    var body: some View {
+        #if os(macOS)
+        Button { isChoosing = true } label: { label }
+            .buttonStyle(.plain).help("Choose another picture, or drop one here")
+            .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.image]) { result in if let url = try? result.get() { take(url) } }
+            .dropDestination(for: URL.self) { urls, _ in guard let url = urls.first(where: \.isFileURL) else { return false }; take(url); return true }
+            .accessibilityLabel("Change Picture")
+        #else
+        PhotosPicker(selection: $chosen, matching: .images) { label }
+            .buttonStyle(.plain).accessibilityLabel("Change Picture")
+            .onChange(of: chosen) { _, item in Task { take(try? await item?.loadTransferable(type: Data.self)) } }
+        #endif
+    }
+
+    private var label: some View {
+        Group { if let shown { Image(platform: shown).resizable().scaledToFill() } else { Artwork(path: now, pixels: 240, shape: .rounded(0)) } }
+            .frame(width: side, height: side)
+            .clipShape(.rect(cornerRadius: 10, style: .continuous))
+            .overlay(alignment: .bottomTrailing) {
+                Image(systemName: "photo").font(.system(size: side * 0.16, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: side * 0.36, height: side * 0.36).background(.black.opacity(0.55), in: .circle).padding(4)
+            }
+            .contentShape(Rectangle())
+    }
+
+    #if os(macOS)
+    private func take(_ url: URL) {
+        let mayRead = url.startAccessingSecurityScopedResource()
+        let data = try? Data(contentsOf: url)
+        if mayRead { url.stopAccessingSecurityScopedResource() }
+        take(data)
+    }
+    #endif
+    private func take(_ data: Data?) {
+        guard let data else { return }
+        Task {
+            guard let (jpeg, image) = await Task.detached(operation: { Self.square(data) }).value else { LibraryStore.shared.notice = say("This picture can’t be opened."); return }
+            Haptics.drop()
+            withAnimation(.smooth(duration: 0.25)) { new = jpeg; shown = image }
+        }
+    }
+
+    /// The middle of it, no bigger than anything ever shows it. Where it was taken and with what stays behind.
+    nonisolated static func square(_ data: Data) -> (Data, PlatformImage)? {
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 2400] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let whole = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        let short = min(whole.width, whole.height), side = min(short, 1200)
+        guard let part = whole.cropping(to: CGRect(x: (whole.width - short) / 2, y: (whole.height - short) / 2, width: short, height: short)),
+              let canvas = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        canvas.setFillColor(CGColor(gray: 1, alpha: 1)); canvas.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        canvas.interpolationQuality = .high
+        canvas.draw(part, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let out = NSMutableData()
+        guard let image = canvas.makeImage(), let file = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(file, image, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
+        return CGImageDestinationFinalize(file) ? (out as Data, PlatformImage.from(image)) : nil
     }
 }
 

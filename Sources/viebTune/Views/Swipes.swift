@@ -10,6 +10,8 @@ struct RowSwipes: ViewModifier {
     var playlist: Item?
     /// For rows that reach from edge to edge: the pills keep the same distance as what's in the row.
     var margin: CGFloat = 0
+    /// Not while songs are being chosen.
+    var isOn = true
     private var player: Player { .shared }
     private var store: LibraryStore { .shared }
 
@@ -29,7 +31,7 @@ struct RowSwipes: ViewModifier {
     private var isSwipeable: Bool { [.track, .album, .artist, .playlist, .collection].contains(item.kind) }
 
     @ViewBuilder func body(content: Content) -> some View {
-        if isSwipeable { content.modifier(SwipePills(queueing: queueing, trailing: playingNext, removal: removal, margin: margin)) } else { content }
+        if isSwipeable { content.modifier(SwipePills(queueing: queueing, trailing: playingNext, removal: removal, margin: margin, isAllowed: { isOn })) } else { content }
     }
 }
 

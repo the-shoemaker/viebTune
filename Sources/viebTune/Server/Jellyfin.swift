@@ -236,6 +236,10 @@ struct JellyfinClient: MusicClient {
         all["Name"] = title
         try await send("POST", "/Items/\(list.ratingKey)", body: all)
     }
+    func setPicture(_ jpeg: Data, of list: Item) async throws {
+        // Jellyfin wants pictures as text.
+        try await HTTP.data("POST", HTTP.url(baseURL + "/Items/\(list.ratingKey)/Images/Primary"), headers: headers, body: jpeg.base64EncodedData(), type: "image/jpeg")
+    }
     func add(_ tracks: [String], toPlaylist id: String) async throws {
         // Ids travel in the address, which can't get endlessly long.
         for start in stride(from: 0, to: tracks.count, by: 100) {

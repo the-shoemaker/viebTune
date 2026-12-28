@@ -12,6 +12,7 @@ struct PlayerApp: App {
 
     var body: some Scene {
         WindowGroup { RootView() }
+            .commands { PlayerCommands() }
             .onChange(of: phase) { if phase == .background { Player.shared.save(); Downloads.shared.finishSaving() }; if phase == .active { LibraryStore.shared.lookForNews(); AppScreens.shared.check() } }
     }
 }
@@ -89,27 +90,92 @@ struct RootView: View {
 
 private struct Tabs: View {
     @Bindable private var nav = Navigator.shared
+    @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.verticalSizeClass) private var height
+    @AppStorage("sidebarOnPad") private var customization = TabViewCustomization()
+    private var layout: SidebarLayout { .shared }
+    private var store: LibraryStore { .shared }
+    /// Room for a sidebar: a big iPad window. An open iPhone Duo is as big, but the system has no sidebar there and would make a tab of every entry.
+    private var isRoomy: Bool { Platform.device == "iPad" && width == .regular && height == .regular }
+    private static let parts: [SidebarLayout.Part] = [.library, .browse, .pinned, .playlists]
+    /// Home has a place of its own further up.
+    private func entries(_ part: SidebarLayout.Part) -> [SidebarLayout.Entry] { layout.shown(part).filter { $0.route != .home } }
 
-    var body: some View {
-        TabView(selection: Binding(get: { nav.place }, set: { nav.tap($0) })) {
+    /// With a sidebar and without one, these are two different views. The system crashes when tabs with more sections than fit in a tab bar are made narrow,
+    /// so the ones with a sidebar never hear of it: they're told they're wide until the others take over.
+    @ViewBuilder var body: some View {
+        Group { if isRoomy { tabs.environment(\.horizontalSizeClass, .regular) } else { tabs } }
+            .onChange(of: isRoomy, initial: true) { _, roomy in
+                layout.isThere = roomy
+                nav.sidebar(roomy) { route in Self.parts.contains { entries($0).contains { $0.route == route } } }
+            }
+            .onChange(of: [store.albums?.count, store.artists?.count, store.collections?.count], initial: true) { layout.freshen() }
+            .onChange(of: nav.place) { Haptics.tick() }
+            .sheet(isPresented: $nav.showsSettings) { SettingsSheet() }
+    }
+
+    private var tabs: some View {
+        TabView(selection: Binding(get: { nav.place.route != nil && !isRoomy ? .library : nav.place }, set: { nav.tap($0) })) {
             Tab("Home", systemImage: "house", value: Navigator.Place.home) { Stack(place: .home) { HomePage().swipeableRows() } }
+                .customizationID("home")
+            // The sidebar has everything that's in there. An upright iPad starts with tabs at the top instead, and a button for the sidebar.
             Tab("Library", systemImage: "square.stack", value: Navigator.Place.library) { Stack(place: .library) { LibraryPage() } }
+                .customizationID("library").defaultVisibility(.visible, for: .tabBar).defaultVisibility(.hidden, for: .sidebar)
             Tab(value: Navigator.Place.search, role: .search) { Stack(place: .search) { SearchTab() } }
+                .customizationID("search")
+            if isRoomy {
+                ForEach(Self.parts.filter { !entries($0).isEmpty }) { part in
+                    TabSection(part.title) {
+                        ForEach(entries(part)) { entry in
+                            Tab(value: Navigator.Place.page(entry.route)) { Stack(place: .page(entry.route)) { PageView(route: entry.route) } } label: { SideTab(entry: entry) }
+                                .customizationID(entry.id).defaultVisibility([.albums, .artists, .playlists].contains(entry.route) ? .visible : .hidden, for: .tabBar)
+                        }
+                    }
+                    .customizationID("part " + part.id)
+                    .defaultVisibility(part == .library ? .visible : .hidden, for: .tabBar)
+                }
+            }
         }
+        .tabViewStyle(.sidebarAdaptable)
+        .tabViewCustomization($customization)
         .tabViewBottomAccessory { MiniPlayer().modifier(PullsUp()) }
         .tabBarMinimizeBehavior(.onScrollDown)
         .overlay {
             // Right above the player, wherever it is: it moves down when the tabs fold up.
             GeometryReader { geo in
-                Notice().padding(.bottom, max(0, geo.frame(in: .global).maxY - (nav.dockTop ?? .infinity)) + 12)
+                VStack(spacing: 10) { Notice(); SelectionBar() }.padding(.bottom, max(0, geo.frame(in: .global).maxY - (nav.dockTop ?? .infinity)) + 12)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .animation(.smooth(duration: 0.3), value: nav.dockTop)
             }
         }
         // Above every tab, so the gear stays put from one to the next and the bell grows out of its glass.
-        .overlay(alignment: .topTrailing) { TopButtons().onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { nav.buttonsTop = $0 } }
-        .onChange(of: nav.place) { Haptics.tick() }
-        .sheet(isPresented: $nav.showsSettings) { SettingsSheet() }
+        .overlay {
+            GeometryReader { geo in
+                // On the iPhone Duo there's nothing above the page, and the system's own buttons stand at the edge of a strip on the right.
+                let edge = geo.safeAreaInsets, strip = edge.trailing > 44
+                TopButtons().padding(.top, edge.top < 10 ? 26 : 0).padding(.trailing, strip ? 0 : 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .onChange(of: edge, initial: true) { nav.buttonsAt = EdgeInsets(top: edge.top < 10 ? edge.top + 26 : edge.top, leading: 0, bottom: 0, trailing: strip ? edge.trailing : edge.trailing + 16) }
+            }
+        }
+    }
+}
+
+/// An entry of the sidebar, with its own picture if it has one.
+private struct SideTab: View {
+    let entry: SidebarLayout.Entry
+    @State private var picture: UIImage?
+    var body: some View {
+        let item = entry.playlist ?? entry.pin
+        Label { Text(entry.title) } icon: { if let picture { Image(uiImage: picture) } else { Image(systemName: entry.symbol) } }
+            .task(id: item?.thumb) {
+                guard let path = item?.thumb, let full = await ImageLoader.shared.image(path, size: 96) else { return }
+                let side = CGSize(width: 26, height: 26), isRound = item?.kind == .artist
+                picture = UIGraphicsImageRenderer(size: side).image { _ in
+                    UIBezierPath(roundedRect: CGRect(origin: .zero, size: side), cornerRadius: isRound ? 13 : 5).addClip()
+                    full.draw(in: CGRect(origin: .zero, size: side))
+                }.withRenderingMode(.alwaysOriginal)
+            }
     }
 }
 
@@ -129,6 +195,8 @@ private struct Stack<Root: View>: View {
             root.overlay { ButtonsBehind(place: place) }.navigationDestination(for: Route.self) { route in PageView(route: route).background { TellsWhenLeft(route: route, place: place) }.toolbarTitleDisplayMode(.inline).modifier(ZoomIn(route: route)) }
         }
         .environment(\.zoomSpace, space)
+        .background { SidebarBeside() }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { if $0.width > 200, nav.place == place { Platform.room = $0; pageMargin = margin(for: $0.width) } }
         // Pages fade away slowly behind the player and the tabs. Their glass would show every hard edge.
         .scrollEdgeEffectStyle(.soft, for: .all)
         .overlay {
@@ -137,6 +205,35 @@ private struct Stack<Root: View>: View {
                 .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
         }
     }
+}
+
+/// Where there's room, the sidebar is beside the pages and hides nothing.
+private struct SidebarBeside: UIViewRepresentable {
+    final class Finder: UIView {
+        private var width = 0.0
+        private var tabs: UITabBarController? {
+            var at: UIResponder? = self
+            while let next = at { if let tabs = next as? UITabBarController { return tabs }; at = next.next }
+            return nil
+        }
+        override func didMoveToWindow() { super.didMoveToWindow(); tabs?.sidebar.preferredLayout = .tile }
+        /// Turned from one side to the other, the system leaves the small player as narrow as it was on the way. Taken off and put back, it gets all the room again.
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let now = window?.bounds.width, now != width else { return }
+            width = now
+            wait?.cancel()
+            wait = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, let self, SidebarLayout.shared.isThere, let tabs, let player = tabs.bottomAccessory, player.contentView.bounds.width < bounds.width - 60 else { return }
+                tabs.setBottomAccessory(nil, animated: false)
+                tabs.setBottomAccessory(player, animated: false)
+            }
+        }
+        private var wait: Task<Void, Never>?
+    }
+    func makeUIView(context: Context) -> Finder { let new = Finder(); new.isUserInteractionEnabled = false; return new }
+    func updateUIView(_ view: Finder, context: Context) {}
 }
 
 /// The system tells the path only once a page has completely flown back into its cover, a second or two after you let go.
@@ -301,7 +398,8 @@ private struct TopButtons: View {
 
     var body: some View {
         let place = behind ?? nav.place
-        let shows = !(place == .search && nav.isSearching)
+        // A page from the sidebar has buttons of its own there.
+        let shows = !(place == .search && nav.isSearching) && place.route == nil
         let isMine = nav.showsPage || !nav.path.isEmpty ? behind != nil : behind == nil
         // While a page flies away, the ones behind it are what you see, but nothing in there can be pressed until it has landed.
         // The ones in front already take what's pressed, all but invisible.
@@ -320,7 +418,6 @@ private struct TopButtons: View {
         .buttonStyle(.plain).foregroundStyle(Color.primary)
         .glassEffect(.regular.interactive(), in: .capsule)
         .geometryGroup()
-        .padding(.trailing, 16)
         .animation(.spring(response: 0.36, dampingFraction: 0.88), value: bell)
         .animation(.spring(response: 0.36, dampingFraction: 0.88), value: store.isOffline)
         // Faded rather than taken away: glass that leaves can stay behind half seen.
@@ -340,7 +437,7 @@ private struct TopButtons: View {
 private struct ButtonsBehind: View {
     let place: Navigator.Place
     var body: some View {
-        TopButtons(behind: place).padding(.top, Navigator.shared.buttonsTop)
+        TopButtons(behind: place).padding(Navigator.shared.buttonsAt)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             .ignoresSafeArea()
     }
@@ -373,6 +470,40 @@ private struct OfflineSign: View {
                 .symbolEffect(.pulse, isActive: trying).frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel(store.offlineMode ? say("Offline Mode") : say("Offline"))
+    }
+}
+
+/// For a keyboard on the iPad, and its menu bar.
+struct PlayerCommands: Commands {
+    private var player: Player { .shared }
+    private var nav: Navigator { .shared }
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) { Button("Settings…") { nav.showsSettings = true }.keyboardShortcut(",") }
+        CommandGroup(replacing: .newItem) { Button("New Playlist…") { nav.prompt = .newPlaylist([]) }.keyboardShortcut("n").disabled(!LibraryStore.shared.canEdit) }
+        CommandMenu("Controls") {
+            Button(player.isPlaying ? "Pause" : "Play") { player.toggle() }.keyboardShortcut(.space, modifiers: [])
+            Button("Next") { player.next() }.keyboardShortcut(.rightArrow)
+            Button("Previous") { player.previous() }.keyboardShortcut(.leftArrow)
+            Divider()
+            Button("Shuffle") { player.toggleShuffle() }.keyboardShortcut("s")
+            Button("Repeat") { player.cycleRepeat() }.keyboardShortcut("r")
+            Divider()
+            Button("Lyrics") { show(.lyrics) }.keyboardShortcut("l")
+            Button("Queue") { show(.queue) }.keyboardShortcut("u", modifiers: [.command, .option])
+            Button("Full Player") { nav.showStage(!nav.stage) }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(player.track == nil)
+        }
+        CommandGroup(after: .sidebar) {
+            Button("Search") { if nav.stage { nav.showStage(false) }; nav.place = .search; nav.searchCalls += 1 }.keyboardShortcut("f")
+            Button("Back") { nav.back() }.keyboardShortcut("[").disabled(nav.path.isEmpty)
+            Button("Reload Library") { Task { await LibraryStore.shared.loadAgain() } }.keyboardShortcut("r", modifiers: [.command, .shift])
+        }
+    }
+    /// Opens the player with it, or closes it again.
+    private func show(_ panel: SidePanel) {
+        guard player.track != nil else { return }
+        let isThere = nav.stage && nav.panel == panel
+        if !nav.stage { nav.showStage(true) }
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { nav.panel = isThere ? .none : panel }
     }
 }
 
@@ -480,39 +611,80 @@ struct MiniPlayer: View {
     /// The text stays beside the big one's cover while that's still bigger.
     var aside: CGFloat = 0
     private var player: Player { .shared }
+    private var card: PlayerCard { .shared }
+    private var nav: Navigator { .shared }
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-    private var isInline: Bool { isCopy ? PlayerCard.shared.isInline : placement == .inline }
+    private var isInline: Bool { isCopy ? card.isInline : placement == .inline }
 
     var body: some View {
+        Group { if card.isWide { wide(card.dock.width) } else { narrow } }
+            .disabled(player.track == nil)
+            .onChange(of: isInline, initial: true) { if !isCopy { card.isInline = isInline } }
+    }
+
+    private var narrow: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 160, shape: .rounded(6)) }.frame(width: 32, height: 32)
-                    .opacity(isCopy ? 0 : 1) // The big one's cover is on its way to this place.
-                Melting(key: player.track?.id) { VStack(alignment: .leading, spacing: 0) {
-                    Text(player.track?.title ?? say("Not Playing")).font(.system(size: 14, weight: .semibold))
-                    if let artist = player.track?.artistName, !artist.isEmpty, !isInline { Text(artist).font(.system(size: 12)).foregroundStyle(.secondary) }
-                } }
-                .lineLimit(1)
-                .padding(.leading, aside)
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { if player.track != nil { Haptics.tap(); Navigator.shared.showStage(true) } }
-            .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("Opens the player").accessibilityIdentifier("small player")
-            .itemMenu { if let track = player.track { ItemMenu(item: track, isPlaying: true) } }
+            song
             if player.isWaiting, player.fading == nil { ProgressView().frame(width: 37) }
             else { PlayButton(size: 20) }
             if !isInline { MixButton(forward: true, size: 17) }
         }
-        .disabled(player.track == nil)
-        .padding(.horizontal, 12)
-        .onChange(of: isInline, initial: true) { if !isCopy { PlayerCard.shared.isInline = isInline } }
-        // Swiping across changes the song.
-        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { g in
+        .padding(.horizontal, card.small.minX)
+        .simultaneousGesture(swipe)
+    }
+
+    /// With this much room it's the Mac's player: the song on the left, the controls with their timeline in the middle, the rest on the right.
+    private func wide(_ width: CGFloat) -> some View {
+        HStack(spacing: 14) {
+            song.simultaneousGesture(swipe).frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 0) {
+                Transport(scale: 0.88, spacing: 6, roomForSkips: width > 700 ? 1 : 0)
+                Scrubber().frame(width: min(max((width - 380) * 0.5, 170), 360)).frame(height: 18)
+            }
+            HStack(spacing: 4) {
+                TransportButton(symbol: "quote.bubble", label: say("Lyrics"), size: 16, raised: true) { nav.openStage(with: .lyrics) }
+                if width > 640 { KaraokeButton(size: 16, edge: .top) }
+                if width > 700 { RoutePicker(tint: .label).frame(width: 34, height: 34) }
+                TransportButton(symbol: "list.bullet", label: say("Queue"), size: 16, raised: true) { nav.openStage(with: .queue) }
+                PlayingMenu(size: 16)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.leading, card.small.minX).padding(.trailing, 12)
+        .frame(height: PlayerCard.wideHeight)
+        // Put back after turning an iPad, the bar only gets as wide as this says it wants to be.
+        .frame(idealWidth: 4000, maxWidth: .infinity)
+    }
+
+    private var song: some View {
+        let cover = card.small.width
+        return HStack(spacing: 10) {
+            Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 160, shape: .rounded(card.smallRadius)) }.frame(width: cover, height: cover)
+                .opacity(isCopy ? 0 : 1) // The big one's cover is on its way to this place.
+            Melting(key: player.track?.id) { VStack(alignment: .leading, spacing: 0) {
+                Text(player.track?.title ?? say("Not Playing")).font(.system(size: 14, weight: .semibold))
+                if let artist = player.track?.artistName, !artist.isEmpty, !isInline { Text(artist).font(.system(size: 12)).foregroundStyle(.secondary) }
+                if card.isWide, let track = player.track, !track.albumName.isEmpty {
+                    HStack(spacing: 4) { Text(track.albumName); YearLabel(track: track) }.font(.system(size: 11.5)).foregroundStyle(.tertiary)
+                }
+            } }
+            .lineLimit(1)
+            .padding(.leading, aside)
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if player.track != nil { Haptics.tap(); nav.showStage(true) } }
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("Opens the player").accessibilityIdentifier("small player")
+        .itemMenu { if let track = player.track { ItemMenu(item: track, isPlaying: true) } }
+    }
+
+    /// Swiping across changes the song.
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 30).onEnded { g in
             guard abs(g.translation.width) > 60, abs(g.translation.width) > abs(g.translation.height) * 2 else { return }
             Haptics.drop()
             if g.translation.width < 0 { player.next() } else { player.previous() }
-        })
+        }
     }
 }
 
@@ -525,7 +697,8 @@ struct NowPlaying: View {
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
-            Group { if size.width > size.height * 1.15, size.width > 600 || size.height < 420 { wide(size) } else { tall(size) } }
+            // On an upright iPad, everything stays together in the middle instead of drifting to the edges.
+            Group { if size.width > size.height * 1.15, size.width > 600 || size.height < 420 { wide(size) } else { let column = CGSize(width: min(size.width, 720), height: size.height); tall(column).frame(width: column.width) } }
                 .frame(width: size.width, height: size.height)
         }
         .foregroundStyle(.white)
@@ -583,7 +756,7 @@ struct NowPlaying: View {
             // The cover passes over the list, not under it.
             .zIndex(1)
             if nav.panel == .lyrics {
-                LyricsPanel(topInset: 22, bottomInset: 24, padding: 24, maxFont: 34).transition(Self.takingTurns)
+                LyricsPanel(topInset: 22, bottomInset: 24, padding: 24, maxFont: size.width > 600 ? 44 : 34).transition(Self.takingTurns)
             } else if open {
                 QueueView().padding(.top, 10).transition(Self.takingTurns)
             }
@@ -685,10 +858,11 @@ struct NowPlaying: View {
 
 /// AirPlay and Bluetooth speakers.
 private struct RoutePicker: UIViewRepresentable {
+    var tint = UIColor.white
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
-        view.tintColor = .white
-        view.activeTintColor = .white
+        view.tintColor = tint
+        view.activeTintColor = tint
         return view
     }
     func updateUIView(_ view: AVRoutePickerView, context: Context) {}
@@ -740,14 +914,31 @@ enum DevTools {
                 switch parts[0] {
                 case "landscape":
                     try? await Task.sleep(for: .seconds(2))
-                    if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) }
+                    if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { print("TOLD", $0) } }
                 case "scrolled":
                     try? await Task.sleep(for: .seconds(2))
                     func all(_ v: UIView) -> [UIScrollView] { ((v as? UIScrollView).map { [$0] } ?? []) + v.subviews.flatMap(all) }
                     let window = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow
                     if let list = window.map(all)?.filter({ $0.contentSize.height > $0.bounds.height }).last { list.setContentOffset(CGPoint(x: 0, y: list.contentOffset.y + (Double(parts.last ?? "") ?? 200)), animated: true) }
+                case "layout": // where the system puts everything
+                    try? await Task.sleep(for: .seconds(Double(parts.last ?? "") ?? 3))
+                    guard let root = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first?.rootViewController else { break }
+                    func tell(_ c: UIViewController, _ depth: Int) {
+                        if let v = c.viewIfLoaded, v.window != nil { print("LAYOUT", String(repeating: " ", count: depth), String(describing: type(of: c)).prefix(60), v.convert(v.bounds, to: nil), v.safeAreaInsets) }
+                        if let tabs = c as? UITabBarController { print("LAYOUT sidebar", tabs.sidebar.preferredLayout.rawValue, tabs.sidebar.isHidden, tabs.mode.rawValue, tabs.traitCollection.horizontalSizeClass.rawValue) }
+                        c.children.forEach { tell($0, depth + 1) }
+                    }
+                    tell(root, 0)
+                    func lists(_ v: UIView) { if let l = v as? UIScrollView, l.window != nil { print("LIST", String(describing: type(of: l)).prefix(40), l.convert(l.bounds, to: nil), l.contentSize, l.adjustedContentInset, l.contentOffset) }; v.subviews.forEach(lists) }
+                    lists(root.view)
+                    if let tabs = root.children.compactMap({ $0 as? UITabBarController }).first, let player = tabs.bottomAccessory {
+                        var at: UIView? = player.contentView
+                        while let v = at, v !== tabs.view { print("LAYOUT player in", String(describing: type(of: v)).prefix(60), v.frame, v.transform.a); at = v.superview }
+                    }
+                    print("LAYOUT page", (root.view.window?.windowScene?.windows.count ?? 0), Platform.page, pageMargin, PlayerCard.shared.dock)
                 case "folders": nav.open(.folder(id: nil, title: say("Folders")))
                 case "library": nav.place = .library
+                case "side": try? await Task.sleep(for: .seconds(1)); if let entry = SidebarLayout.Part.allCases.flatMap({ SidebarLayout.shared.all($0) }).first(where: { $0.id == parts[1] }) { nav.place = .page(entry.route) }
                 case "tabs": for place in [Navigator.Place.library, .home, .search, .home] { try? await Task.sleep(for: .seconds(1.5)); nav.tap(place) }
                 case "search": nav.place = .search; if parts.count > 1 { nav.search = parts[1] }
                 case "album": nav.open(.album(id: parts[1]))
@@ -795,6 +986,11 @@ enum DevTools {
                 case "download": // an album, by its title
                     for _ in 0..<60 where LibraryStore.shared.albums == nil { try? await Task.sleep(for: .milliseconds(100)) }
                     if let album = LibraryStore.shared.albums?.first(where: { $0.title == parts[1].replacingOccurrences(of: "_", with: " ") }) { Downloads.shared.add(album); nav.open(album) }
+                case "edit": Task { // the first playlist that can be changed
+                    for _ in 0..<100 where LibraryStore.shared.playlists == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                    try? await Task.sleep(for: .seconds(1))
+                    if let list = LibraryStore.shared.playlists?.first(where: { !$0.smart }) { nav.playlistSheet = .edit(list) }
+                }
                 case "editshelf": HomeLayout.shared.edited = HomeLayout.shared.shelves[Int(parts[1]) ?? 0].id; HomeLayout.shared.isEditing = true
                 case "list": nav.asList = true
                 case "grid": nav.asList = false

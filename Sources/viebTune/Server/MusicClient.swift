@@ -47,6 +47,8 @@ protocol MusicClient: Sendable {
     @discardableResult func createPlaylist(_ title: String, tracks: [String], library: String) async throws -> String?
     /// A playlist or collection.
     func rename(_ list: Item, to title: String) async throws
+    /// A JPEG, instead of the one the server puts together from the covers.
+    func setPicture(_ jpeg: Data, of list: Item) async throws
     func add(_ tracks: [String], toPlaylist id: String) async throws
     func remove(_ tracks: [Item], fromPlaylist id: String) async throws
     /// Right behind another song of the list, or to its beginning. Some servers want the place it ends up at instead.

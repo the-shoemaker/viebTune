@@ -1,0 +1,52 @@
+{
+  "categories": ["MUSIC", "ENTERTAINMENT"],
+  "copyright": "2026 NSB Media Etienne Schorro",
+  "marketingUrl": "https://nsbmedia.ch/apps/viebtune",
+  "privacyPolicyUrl": "https://nsbmedia.ch/datenschutz/viebtune",
+  "supportUrl": "https://nsbmedia.ch/support",
+  "entry": { "name": "viebTune", "primaryLanguage": "de-DE", "bundleId": "ch.nsbmedia.viebtune", "sku": "viebtune", "platform": "iOS" },
+  "contentRights": "USES_THIRD_PARTY_CONTENT",
+  "privacyAnswers": {
+    "collectsData": false,
+    "why": "The app talks to the person's own Plex or Jellyfin server. Nothing reaches us. Lyrics from LRCLIB are only looked up after the person agreed; the name of the song is sent to answer that request and not kept by us. Same as PrivacyInfo.xcprivacy and the privacy policy."
+  },
+  "reviewNotes": "viebTune plays the music on a person's own Plex or Jellyfin server. It has no content and no account of its own.\n\nHow to test, without an account: on the first screen choose Jellyfin and enter\nServer: https://demo.jellyfin.org/stable\nUser: demo\nPassword: leave it empty\nThis is the public demo server of the Jellyfin project. It has a few free songs and resets itself every hour.\n\nWith Plex, people sign in on Plex's own page (plex.tv) inside the app. The app never sees the password.\n\nBackground audio is used to keep the music playing while the screen is locked.\n\nUnencrypted connections are allowed because many people reach their server at home by its local address, which has no certificate.\n\nThe microphone is not used. Karaoke turns down the voice in the song that's playing. That happens on the device, with a model that's downloaded once from huggingface.co after the person asks for it.\n\nLyrics are only looked up on lrclib.net after the person said yes to that.\n\nThe layout follows the size of the window on iPhone, iPhone Duo and iPad.",
+  "languages": {
+    "de-DE": {
+      "name": "viebTune: Musik vom Server",
+      "subtitle": "Für Plex und Jellyfin",
+      "keywords": "player,nas,flac,lossless,gapless,songtexte,lyrics,karaoke,offline,alben,mediathek,heimserver",
+      "promotionalText": "Deine Musik liegt auf deinem eigenen Server? viebTune spielt sie auf iPhone und iPad ab, mit Songtexten, Karaoke, Downloads und fliessenden Übergängen.",
+      "description": "viebTune spielt die Musik ab, die auf deinem eigenen Plex- oder Jellyfin-Server liegt.\n\nDu meldest dich einmal an, dann sind alle Alben, Künstler und Playlists da. Hast du mehrere Server, zeigt viebTune sie als eine Mediathek. Ein Album, das auf beiden liegt, erscheint nur einmal.\n\nMITSINGEN\nSongtexte laufen Zeile für Zeile oder Wort für Wort mit. Tippe auf eine Zeile, und der Song springt dorthin. Karaoke macht die Stimme leiser, während die Musik weiterläuft. Das rechnet dein Gerät selbst.\n\nOHNE PAUSE DAZWISCHEN\nAutoMix gleicht das Tempo zweier Songs an und legt ihre Schläge übereinander. Wenn du das nicht magst, nimm eine einfache Überblendung oder gar keine Lücke. Ist die Warteschlange leer, geht es mit passender Musik weiter.\n\nDEINE ORDNUNG\nWisch einen Song nach links, um ihn als Nächstes zu hören, oder nach rechts, um ihn hinten anzustellen. Welche Regale auf der Startseite stehen und was darin ist, bestimmst du. Wähle mehrere Songs auf einmal aus, um sie einzureihen oder in eine Playlist zu legen, und gib der Playlist ein eigenes Bild. Sterne, die du vergibst, landen auf deinem Server.\n\nEINFACH LAUFEN LASSEN\nStarte ein Radio aus einem Song, der dir gefällt, und es kommt Ähnliches aus deiner Mediathek. Zum Einschlafen blendet der Sleep-Timer die Musik aus.\n\nFÜR UNTERWEGS\nLade Alben, Künstler oder ganze Playlists. Ändert sich eine Playlist, kommen neue Songs dazu und alte gehen. Grosse Dateien kannst du beim Laden verkleinern.\n\nAUF DEM IPAD\nEine Seitenleiste mit allem, was du oft brauchst, und ein Player mit allen Knöpfen unten am Rand. Mit Tastatur geht vieles ohne Tippen auf den Bildschirm.\n\nDas brauchst du: einen Plex- oder Jellyfin-Server mit Musik. viebTune bringt selbst keine Musik mit und spielt nichts aus Streamingdiensten.\n\nKein Konto bei uns, kein Tracking, keine Werbung. Songtexte sucht die App erst im Internet, wenn du es erlaubst.\n\nviebTune ist ein eigenes Projekt und gehört nicht zu Plex oder Jellyfin.",
+      "whatsNew": "Die erste Version.",
+      "big": "Die Musik|auf deinem|Server",
+      "headlines": {
+        "home": "Die Musik|auf deinem Server",
+        "lyrics": "Sing mit",
+        "albums": "Plex und Jellyfin|in einer Mediathek",
+        "player": "Gross genug|für das Cover",
+        "queue": "Du sagst, was|als Nächstes kommt",
+        "downloaded": "Auch dort,|wo kein Netz ist"
+      },
+      "onPad": { "player": "Das ganze Album|auf einen Blick" }
+    },
+    "en-US": {
+      "name": "viebTune: Music Server Player",
+      "subtitle": "For Plex and Jellyfin",
+      "keywords": "nas,flac,lossless,gapless,lyrics,karaoke,offline,self,hosted,homelab,library,albums,crossfade,audio",
+      "promotionalText": "Is your music on a server of your own? viebTune plays it on iPhone and iPad, with lyrics, karaoke, downloads and songs that run into each other.",
+      "description": "viebTune plays the music on your own Plex or Jellyfin server.\n\nSign in once, and all your albums, artists and playlists are there. If you have several servers, viebTune shows them as one library. An album that's on both appears once.\n\nSING ALONG\nLyrics follow the song line by line or word by word. Tap a line to jump there. Karaoke turns down the voice while the music keeps playing. Your device does that by itself.\n\nNO GAPS\nAutoMix matches the tempo of two songs and lines up their beats. If you'd rather not, choose a plain crossfade or no gap at all. When the queue runs out, it goes on with music that fits.\n\nYOUR OWN ORDER\nSwipe a song to the left to play it next, or to the right to add it to the queue. You choose which shelves are on Home and what's in them. Select several songs at once to queue them or put them in a playlist, and give the playlist a picture of your own. The stars you give are saved on your server.\n\nJUST LET IT PLAY\nStart a radio from a song you like, and more like it from your library follows. When you're going to sleep, the sleep timer fades the music out.\n\nTAKE IT WITH YOU\nDownload albums, artists or whole playlists. When a playlist changes, new songs are fetched and old ones leave. Large files can be made smaller on the way.\n\nON IPAD\nA sidebar with everything you use often, and a player along the bottom with all its buttons. With a keyboard, you can do a lot without touching the screen.\n\nWhat you need: a Plex or Jellyfin server with music on it. viebTune has no music of its own and doesn't play anything from streaming services.\n\nNo account with us, no tracking, no ads. The app only looks for lyrics on the internet if you say yes.\n\nviebTune is an independent project and isn't affiliated with Plex or Jellyfin.",
+      "whatsNew": "The first version.",
+      "big": "The music|on your own|server",
+      "headlines": {
+        "home": "The music|on your own server",
+        "lyrics": "Sing along",
+        "albums": "Plex and Jellyfin|in one library",
+        "player": "Room for|the cover",
+        "queue": "You decide|what's next",
+        "downloaded": "Even where|there's no signal"
+      },
+      "onPad": { "player": "The whole album|at a glance" }
+    }
+  }
+}

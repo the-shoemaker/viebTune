@@ -33,6 +33,24 @@ struct Release: Identifiable {
     #endif
 
     private static let every = [
+        Release(version: "1.7.0", day: (2026, 12, 28), time: (23, 13), headline: "Room on the iPad", groups: [
+            .init(kind: .new, notes: [
+                "viebTune is made for the iPad now. Sideways, the sidebar with your albums, artists and playlists stays beside every page. Upright, there are tabs at the top and a button that opens it.",
+                "The small player on the iPad has what the Mac’s has: the timeline, shuffle and repeat, lyrics, karaoke, speakers, the queue and the menu for the song.",
+                "With a keyboard on the iPad, the space bar plays and pauses, and the menu bar has the other shortcuts.",
+                "Do something with several songs at once: queue them, download them, put them in a playlist or take them out. On the Mac, click them with ⌘ or ⇧. On iPhone and iPad, hold a song and choose Select.",
+                "Start Radio, in the menu of a song, album or artist, plays more like it for as long as you listen.",
+                "A sleep timer, in the menu of the player: the music fades out after a while, or stops after the song.",
+                "Give a playlist a picture of your own under Edit Playlist.",
+            ]),
+            .init(kind: .better, notes: [
+                "On a wide screen, lyrics and the queue open beside the cover.",
+                "Smaller collections aren’t split up by first letter any more when there’s room to see them at a glance.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "Autoplay also finds something when you start a single song while the first one of a queue is playing.",
+            ]),
+        ]),
         Release(version: "1.6.0", day: (2026, 12, 28), time: (17, 59), headline: "Out in the open", groups: [
             .init(kind: .new, notes: [
                 "viebTune for the Mac is on GitHub, free for everyone. From now on it can update itself: it asks once, and you can change that under About.",

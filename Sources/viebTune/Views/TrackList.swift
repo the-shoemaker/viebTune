@@ -15,6 +15,8 @@ struct TrackRow: View {
     var canBePlaying = true
     /// The highest number in the list: the column is only as wide as that needs.
     var highest = 99
+    /// In lists where several can be chosen.
+    var pick: SongPick?
     let play: () -> Void
     @State private var hovering = false
     /// Rows get their menu when the pointer first reaches them: thousands of unused menus slow scrolling down.
@@ -41,11 +43,15 @@ struct TrackRow: View {
 
     var body: some View {
         let isCurrent = canBePlaying && player.track?.ratingKey == track.ratingKey
+        let isPicked = pick?.isOn == true, isChoosing = isTouch && pick?.isChoosing == true
         HStack(spacing: 12) {
             ZStack {
                 // Keeps its width, so the symbols stand in the middle of where the time was.
                 if let time { clock(time).hidden() }
-                if hovering {
+                if isChoosing {
+                    Image(systemName: isPicked ? "checkmark.circle.fill" : "circle").font(.system(size: 20)).foregroundStyle(isPicked ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                        .contentTransition(.symbolEffect(.replace)).fixedSize().transition(.opacity).accessibilityHidden(true)
+                } else if hovering {
                     Button { isCurrent ? player.toggle() : play() } label: {
                         Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill").font(.scaled(size: 12)).frame(width: 20, height: 26, alignment: time == nil ? .leading : .center).contentShape(Rectangle())
                     }
@@ -84,12 +90,13 @@ struct TrackRow: View {
             ZStack { DownloadMark(item: track, size: isTouch ? 13 : 12) }.frame(width: width > 620 ? 16 : nil)
             Text(track.seconds.clock).foregroundStyle(.secondary).monospacedDigit().frame(width: 46, alignment: .trailing)
             if !isTouch, !touched { Color.clear.frame(width: 22, height: 22) } else {
-            Menu { FadeInItem(play: play); MixItem(song: track); ItemMenu(item: track, playlist: playlist) } label: { Image(systemName: "ellipsis").frame(width: isTouch ? 44 : 22, height: isTouch ? 48 : 22).contentShape(Rectangle()) }
+            Menu { menu(full: false) } label: { Image(systemName: "ellipsis").frame(width: isTouch ? 44 : 22, height: isTouch ? 48 : 22).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 // Missing it would play the song: easy to hit, without taking more room.
                 .padding(.horizontal, isTouch ? -11 : 0)
-                .opacity(hovering || isTouch ? 1 : 0)
+                .opacity(isChoosing ? 0 : hovering || isTouch ? 1 : 0)
+                .allowsHitTesting(!isChoosing)
                 .foregroundStyle(isTouch ? .secondary : .primary)
                 .accessibilityLabel("More")
             }
@@ -98,22 +105,33 @@ struct TrackRow: View {
         .opacity(player.isAvailable(track) ? 1 : 0.35)
         .padding(.horizontal, isTouch ? 0 : 10)
         .frame(height: ((style == .mixed ? 48 : 40) + (isTouch ? 8 : 0)) * TextScale.now)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(hovering ? 0.07 : 0)))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(isPicked && !isTouch ? 0.12 : hovering ? 0.07 : 0)))
         .overlay(alignment: .bottom) { RowLine(hidden: hovering).padding(.leading, column + gap + (style == .mixed ? 48 : 0) + rowInset).padding(.trailing, rowInset) }
         .contentShape(Rectangle())
         .pageHover { hovering = $0; if $0 { touched = true } }
-        .onTapGesture(count: isTouch ? 1 : 2) { if !player.pressedAgain(track) { play() } }
-        .itemMenu {
-            Button("Play", systemImage: "play", action: play)
+        .onTapGesture(count: isTouch ? 1 : 2) { if isChoosing { pick?.toggle() } else if !player.pressedAgain(track) { play() } }
+        #if os(macOS)
+        .simultaneousGesture(TapGesture().onEnded { if let pick { SongSelection.shared.click(pick.id, in: pick.list, of: pick.all(), playlist: pick.playlist) } })
+        #endif
+        .itemMenu { menu(full: true) }
+        .modifier(DragSong(key: track.ratingKey, on: touched))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isChoosing ? (isPicked ? [.isButton, .isSelected] : .isButton) : isCurrent ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(.default) { if isChoosing { pick?.toggle() } else { play() } }
+        .modifier(RowSwipes(item: track, playlist: playlist, isOn: !isChoosing))
+    }
+
+    /// `full`: opened on the row itself, not with the dots.
+    @ViewBuilder private func menu(full: Bool) -> some View {
+        if pick?.isOneOfSeveral == true { SelectionMenu() } else {
+            if full { Button("Play", systemImage: "play", action: play) }
             FadeInItem(play: play)
             MixItem(song: track)
             ItemMenu(item: track, playlist: playlist)
+            #if os(iOS)
+            if let pick, !pick.isChoosing { Divider(); Button("Select", systemImage: "checkmark.circle") { pick.begin() } }
+            #endif
         }
-        .modifier(DragSong(key: track.ratingKey, on: touched))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction(.default, play)
-        .modifier(RowSwipes(item: track, playlist: playlist))
     }
 }
 
@@ -130,6 +148,11 @@ struct TrackList: View {
     /// For lists where a song can appear twice.
     var ids: [UUID]?
     @State private var width: CGFloat = 900
+    /// Which list it is, for choosing several songs.
+    @State private var list = UUID()
+
+    private func id(_ i: Int) -> String { ids?[i].uuidString ?? tracks[i].id }
+    private var choices: [SongSelection.Song] { tracks.indices.map { .init(id: id($0), item: tracks[$0]) } }
 
     private struct Row: Identifiable { let id: String; let index: Int }
 
@@ -143,16 +166,20 @@ struct TrackList: View {
         .measuresWidth { width = $0 }
         // The text starts where everything else on the page does, only the highlight reaches out.
         .padding(.horizontal, -rowInset)
+        // The last songs can be scrolled out from under the bar.
+        .padding(.bottom, SongSelection.shared.isChoosing(in: list) ? 60 : 0)
+        .onChange(of: tracks) { SongSelection.shared.changed(list, to: choices) }
+        .onDisappear { if SongSelection.shared.isChoosing(in: list) { SongSelection.shared.clear() } }
     }
 
     private func rows(_ discs: Set<Int>, _ highest: Int) -> some View {
-            ForEach(tracks.indices.map { Row(id: ids?[$0].uuidString ?? tracks[$0].id, index: $0) }) { row in
+            ForEach(tracks.indices.map { Row(id: id($0), index: $0) }) { row in
                 let i = row.index, track = tracks[i]
                 if style == .album, discs.count > 1, i == 0 || tracks[i - 1].discNumber != track.discNumber {
                     Text("Disc \(track.discNumber ?? 1)").font(.scaled(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                         .padding(.leading, rowInset).padding(.top, i == 0 ? 0 : 16).padding(.bottom, 4)
                 }
-                TrackRow(track: track, number: style == .album ? track.index ?? i + 1 : i + 1, style: style, playlist: playlist, width: width, time: times?[i], highest: highest) {
+                TrackRow(track: track, number: style == .album ? track.index ?? i + 1 : i + 1, style: style, playlist: playlist, width: width, time: times?[i], highest: highest, pick: SongPick(list: list, id: row.id, playlist: playlist, all: { choices })) {
                     Player.shared.play(all ?? tracks, startingAt: all?.firstIndex(of: track) ?? i, shuffled: style == .album ? false : nil, context: context, title: title ?? playlist?.title)
                 }
                 .transition(.opacity)

@@ -7,7 +7,7 @@
 
 /test/reset, /test/off, /test/on, /test/expired, /test/log and /test/playlist?title=… work as in mock-plex.py.
 """
-import argparse, http.server, importlib.util, json, pathlib, re, socketserver, time, urllib.parse
+import base64, argparse, http.server, importlib.util, json, pathlib, re, socketserver, time, urllib.parse
 
 spec = importlib.util.spec_from_file_location("mock_plex", pathlib.Path(__file__).with_name("mock-plex.py"))
 plex = importlib.util.module_from_spec(spec); spec.loader.exec_module(plex)
@@ -61,7 +61,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     MediaSources=[dict(Id=k, Size=m["Part"][0]["size"], Container=m["container"], Bitrate=m["bitrate"] * 1000, MediaStreams=[dict(Type="Audio", Codec=m["audioCodec"])])], **({"PlaylistItemId": entry} if entry else {}))
     def playlist(self, k):
         l = STATE.playlists[k]
-        return dict(Id=k, Name=l["title"], Type="Playlist", MediaType="Audio", IsFolder=True, ChildCount=len(l["items"]), ImageTags=dict(Primary="30") if l["items"] else {}, UserData=dict(IsFavorite=k in STATE.favorites), DateCreated=stamp(1700000000))
+        return dict(Id=k, Name=l["title"], Type="Playlist", MediaType="Audio", IsFolder=True, ChildCount=len(l["items"]), ImageTags=dict(Primary=l.get("picture", "30")) if l["items"] else {}, UserData=dict(IsFavorite=k in STATE.favorites), DateCreated=stamp(1700000000))
     def collection(self, k):
         c = STATE.collections[k]
         return dict(Id=k, Name=c["title"], Type="BoxSet", IsFolder=True, ChildCount=len(c["items"]), ImageTags={}, UserData=dict(IsFavorite=False), Overview="", ProviderIds={})
@@ -74,7 +74,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def handle_all(self):
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
-        body = json.loads(raw) if raw else {}
+        body = json.loads(raw) if raw and "json" in (self.headers.get("Content-Type") or "json") else {}
         url = urllib.parse.urlparse(self.path); p, verb = url.path, self.command
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         if p.startswith("/test/"):
@@ -105,6 +105,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if "Audio" in kinds: return self.list([self.track(t) for t in TRACKS if by in (None, "j" + t["grandparentRatingKey"]) and parent in (None, "m1", "j" + t["parentRatingKey"])], q)
             if parent == "m1": return self.list([self.artist(a) for a in ARTISTS], q)
             return self.list([self.album(a) for a in ALBUMS if "j" + a["parentRatingKey"] == parent] or [self.track(t) for t in TRACKS if "j" + t["parentRatingKey"] == parent], q)
+        if (m := re.fullmatch(r"/Items/(\w+)/Images/Primary", p)) and verb == "POST":
+            if m[1] not in STATE.playlists or not base64.b64decode(raw).startswith(b"\xff\xd8"): return no(400)
+            STATE.playlists[m[1]]["picture"] = "33"; self.note("picture for", STATE.playlists[m[1]]["title"], self.headers.get("Content-Type"))
+            return ok()
         if m := re.fullmatch(r"/Items/(\w+)/Images/Primary", p): return self.reply(plex.make_cover(int(q.get("tag", "1")), min(int(q.get("fillWidth", 400)), 600)), "image/png")
         if m := re.fullmatch(r"/Items/(\w+)/InstantMix", p): return self.list([self.track(t) for t in TRACKS[20:40]], q)
         if (m := re.fullmatch(r"/Audio/(\w+)/stream", p)) or (m := re.fullmatch(r"/Items/(\w+)/Download", p)): return self.part(PARTS[m[1][1:]])

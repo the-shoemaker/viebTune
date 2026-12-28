@@ -288,7 +288,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def playlist(self, key):
         l = STATE.playlists[key]
-        return dict(ratingKey=key, key=f"/playlists/{key}/items", type="playlist", title=l["title"], leafCount=len(l["items"]), smart=l["smart"], **({"composite": f"/cover/{(int(key) * 5 % 34 if ARGS.demo else int(key) % 60):02d}"} if l["items"] else {}))
+        return dict(ratingKey=key, key=f"/playlists/{key}/items", type="playlist", title=l["title"], leafCount=len(l["items"]), smart=l["smart"], **({"thumb": l["thumb"]} if "thumb" in l else {}), **({"composite": f"/cover/{(int(key) * 5 % 34 if ARGS.demo else int(key) % 60):02d}"} if l["items"] else {}))
 
     def collection(self, key):
         c = STATE.collections[key]
@@ -301,7 +301,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return [t["ratingKey"] for k in keys for t in LIBRARY[2] if k in (t["ratingKey"], t["parentRatingKey"], t["grandparentRatingKey"])]
 
     def change(self):
-        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         url = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         p, verb = url.path, self.command
@@ -334,6 +334,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif verb == "DELETE": del S.playlists[m[1]]; self.note("deleted", l["title"])
             else: self.note("renamed", l["title"], "to", q["title"]); l["title"] = q["title"]
             return self.box(Metadata=[self.playlist(m[1])] if m[1] in S.playlists else [])
+        if (m := re.fullmatch(r"/library/metadata/(\d+)/posters", p)) and verb == "POST":
+            if m[1] not in S.playlists or not body.startswith(b"\xff\xd8"): return no(400)
+            S.playlists[m[1]]["thumb"] = "/cover/33"; self.note("picture for", S.playlists[m[1]]["title"], self.headers.get("Content-Type"))
+            return self.box()
         if p == "/library/collections" and verb == "POST":
             key = S.number(); S.collections[key] = dict(title=q["title"], subtype={"8": "artist", "9": "album"}[q["type"]], items=q["uri"].rsplit("/", 1)[1].split(","))
             self.note("created collection", q["title"])

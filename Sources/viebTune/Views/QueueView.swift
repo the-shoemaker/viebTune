@@ -216,9 +216,10 @@ private struct QueueList: View {
         #endif
         add(.user, say("Up Next"), hint)
         add(.past, say("Played Earlier"), nil)
-        add(.context, player.contextTitle.map { say("From \($0)") } ?? say("Then"), nil)
+        add(.context, (player.radio == nil ? player.contextTitle.map { say("From \($0)") } : player.contextTitle) ?? say("Then"),
+            player.radio == nil ? nil : player.autoplayFoundNothing ? say("Nothing similar found in your library.") : say("Looking for similar music…"))
         // Only while it's on (it's switched in the menu above): the heading comes and goes with its songs.
-        if player.autoplay {
+        if player.autoplay, player.radio == nil {
             all.append(.title("autoplay", say("Autoplay"), detail: player.continuesArtist ? say("More by this artist, then similar music") : say("Like the songs you chose last"), .autoplay))
             let found = player.upcoming(.autoplay)
             if found.isEmpty, player.upcoming.isEmpty, player.repeatMode == .off { all.append(.hint(player.autoplayFoundNothing ? say("Nothing similar found in your library.") : say("Looking for similar music…"), nil)) }

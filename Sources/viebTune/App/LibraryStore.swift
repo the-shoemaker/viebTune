@@ -512,9 +512,7 @@ final class LibraryStore {
     private func leave(_ ids: [String]) {
         Player.shared.clear()
         Downloads.shared.forget(servers: ids)
-        #if os(macOS)
         SidebarLayout.shared.forget(servers: ids, all: !isSignedIn)
-        #endif
         for id in ids { clients[id] = nil; libraries[id] = nil; unreachable.remove(id); expired.remove(id) }
         // Nobody is signed in any more: nothing of theirs stays behind.
         if !isSignedIn, !isDemo { PlayHistory.shared.forget(); unsent = [:]; ImageLoader.shared.forget(); AudioCache.clear(); plexUser = nil }
@@ -789,14 +787,35 @@ final class LibraryStore {
     }
 
     /// Can be taken back for as long as the notice is there.
-    func remove(_ track: Item, from playlist: Item) {
+    func remove(_ track: Item, from playlist: Item) { remove([track], from: playlist) }
+    func remove(_ tracks: [Item], from playlist: Item) {
+        guard let first = tracks.first else { return }
         Task {
             let before = (try? await client?.tracks(ofPlaylist: playlist.ratingKey)) ?? []
-            change({ try await $0.remove([track], fromPlaylist: playlist.ratingKey) }) {
-                let place = before.firstIndex { $0.id == track.id }
-                self.tell(say("Removed from “\(playlist.title)”"), offer: say("Undo")) { self.putBack(track, at: place, in: playlist) }
+            change({ try await $0.remove(tracks, fromPlaylist: playlist.ratingKey) }) {
+                self.tell(tracks.count == 1 ? say("Removed from “\(playlist.title)”") : say("Removed \(tracks.count) songs from “\(playlist.title)”"), offer: say("Undo")) {
+                    if tracks.count == 1 { self.putBack(first, at: before.firstIndex { $0.id == first.id }, in: playlist) } else { self.putBack(tracks, as: before, in: playlist) }
+                }
             }
         }
+    }
+    /// Several at once: they're added at the end and then go where they were.
+    private func putBack(_ gone: [Item], as before: [Item], in playlist: Item) {
+        let ids = Set(gone.map(\.id)), missing = before.filter { ids.contains($0.id) }
+        guard !missing.isEmpty else { return }
+        change({ client in
+            let there = Set(try await client.tracks(ofPlaylist: playlist.ratingKey).map(\.id))
+            try await client.add(missing.map(\.ratingKey), toPlaylist: playlist.ratingKey)
+            let now = try await client.tracks(ofPlaylist: playlist.ratingKey)
+            // They're new entries now, in the same order.
+            var new = now.filter { !there.contains($0.id) }
+            guard new.map(\.ratingKey) == missing.map(\.ratingKey) else { return }
+            var wanted: [Item] = []
+            for old in before { if ids.contains(old.id) { wanted.append(new.removeFirst()) } else if let same = now.first(where: { $0.id == old.id }) { wanted.append(same) } }
+            let listed = Set(wanted.map(\.id))
+            wanted += now.filter { !listed.contains($0.id) }
+            for move in PlaylistChanges(from: now, to: wanted).moves { try await client.move(move.track, after: move.after, to: move.index, inPlaylist: playlist.ratingKey) }
+        }, done: say("\(songs(missing.count)) are back"))
     }
     private func putBack(_ track: Item, at place: Int?, in playlist: Item) {
         change({ client in
@@ -808,13 +827,14 @@ final class LibraryStore {
     }
 
     /// Everything that was changed in the editor, at once. True if it all arrived.
-    func edit(_ playlist: Item, title: String, from old: [Item], to new: [Item]) async -> Bool {
+    func edit(_ playlist: Item, title: String, from old: [Item], to new: [Item], picture: Data? = nil) async -> Bool {
         let changes = PlaylistChanges(from: old, to: new), title = Self.name(title) ?? playlist.title
-        guard !changes.isEmpty || title != playlist.title else { return true }
+        guard !changes.isEmpty || title != playlist.title || picture != nil else { return true }
         return await change({ client in
             if title != playlist.title { try await client.rename(playlist, to: title) }
             if !changes.removed.isEmpty { try await client.remove(changes.removed, fromPlaylist: playlist.ratingKey) }
             for move in changes.moves { try await client.move(move.track, after: move.after, to: move.index, inPlaylist: playlist.ratingKey) }
+            if let picture { try await client.setPicture(picture, of: playlist) }
         }).value
     }
 
@@ -823,9 +843,7 @@ final class LibraryStore {
         change({ try await $0.delete(list) }, done: say("Deleted “\(list.title)”")) {
             if list.kind == .playlist, Downloads.shared.state(of: list) != .none { Downloads.shared.remove(list) }
             self.recentPlaylists.removeAll { $0 == list.ratingKey }
-            #if os(macOS)
             SidebarLayout.shared.pin(list, false)
-            #endif
         }
     }
 

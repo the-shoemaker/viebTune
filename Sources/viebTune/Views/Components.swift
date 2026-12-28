@@ -519,6 +519,13 @@ struct ItemMenu: View {
     private var player: Player { .shared }
     private var store: LibraryStore { .shared }
     private var nav: Navigator { .shared }
+    private var hasSidebar: Bool {
+        #if os(macOS)
+        true
+        #else
+        SidebarLayout.shared.isThere
+        #endif
+    }
 
     private var mono: Binding<Bool> { Binding(get: { Mono.shared.has(item) }, set: { Mono.shared.set(item, $0) }) }
 
@@ -537,6 +544,7 @@ struct ItemMenu: View {
                 Toggle("This Song", isOn: mono)
                 Toggle("Everything", isOn: Binding(get: { Mono.shared.everything }, set: { Mono.shared.everything = $0 }))
             }
+            SleepMenu()
             Divider()
         }
         if item.kind != .track {
@@ -549,6 +557,7 @@ struct ItemMenu: View {
             GoToArtist(item: item)
             Divider()
         }
+        if [.track, .album, .artist].contains(item.kind) { Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") { player.startRadio(from: item) } }
         if !inQueue {
             Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { withTracks(player.playNext) }
             Button("Add to Queue", systemImage: "text.append") { withTracks(player.addToQueue) }
@@ -573,12 +582,10 @@ struct ItemMenu: View {
         if let playlist, !playlist.smart, item.playlistItemID != nil || item.playlistEntry != nil {
             Button("Remove from Playlist", systemImage: "minus.circle") { store.remove(item, from: playlist) }.disabled(!store.canEdit)
         }
-        #if os(macOS)
-        if SidebarLayout.canPin(item) {
+        if hasSidebar, SidebarLayout.canPin(item) {
             let pinned = SidebarLayout.shared.isPinned(item)
             Button(pinned ? "Remove from Sidebar" : "Pin to Sidebar", systemImage: pinned ? "pin.slash" : "pin") { SidebarLayout.shared.pin(item, !pinned) }
         }
-        #endif
         if item.kind == .collection {
             Divider()
             Button("Rename…", systemImage: "pencil") { nav.prompt = .rename(item) }.disabled(!store.canEdit)

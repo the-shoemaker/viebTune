@@ -20,6 +20,8 @@ CACHE="${VIEBTUNE_BUILD_CACHE:-$HOME/Library/Caches/viebTune-build}"
 APP="${VIEBTUNE_INSTALL_DIR:-/Applications}/viebTune.app"
 export VIEBTUNE_BUILD_CACHE="$CACHE"
 
+# A mistyped flag mustn't replace the installed app.
+case "${1:-}" in ""|--run|--clean) ;; *) sed -n '2,14p' "$0"; exit 1 ;; esac
 if [[ "${1:-}" == "--clean" ]]; then rm -rf "$CACHE"; echo "Removed $CACHE"; exit 0; fi
 
 # SwiftUI macros need the full Xcode, not just the Command Line Tools.

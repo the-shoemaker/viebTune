@@ -88,7 +88,12 @@ final class Navigator {
     var path: [Route] = [] { didSet { if path != oldValue { CoverFlight.shared.pathChanged(path.count) } } }
     var finder: Finder?
     #else
-    enum Place: Hashable { case home, library, search }
+    enum Place: Hashable {
+        case home, library, search
+        /// A page from the sidebar of a big window. Without one, it's a page inside the library.
+        case page(Route)
+        var route: Route? { if case .page(let route) = self { route } else { nil } }
+    }
     var place = Place.home
     /// Counts up when the search field should get the keyboard.
     var searchCalls = 0
@@ -101,6 +106,15 @@ final class Navigator {
         if !path.isEmpty { path = [] } else if new == .search { searchCalls += 1 }
     }
     var paths: [Place: [Route]] = [:]
+    /// The window got big enough for a sidebar, or too small for one: you stay on the page you're on.
+    func sidebar(_ isThere: Bool, holds: (Route) -> Bool) {
+        if isThere {
+            guard place == .library, let first = paths[.library]?.first, holds(first) else { return }
+            paths[.page(first)] = Array(paths[.library]?.dropFirst() ?? []); paths[.library] = []; place = .page(first)
+        } else if let root = place.route {
+            paths[.library] = [root] + (paths[place] ?? []); paths[place] = []; place = .library
+        }
+    }
     /// The cover each open page came from.
     @ObservationIgnored var zooms: [Route: UUID] = [:]
     var path: [Route] { get { paths[place] ?? [] } set { paths[place] = newValue } }
@@ -123,8 +137,8 @@ final class Navigator {
     }
     /// A page further in is on the screen, or still flies away. Until it's gone, the bell and the gear lie behind it.
     var showsPage = false
-    /// Where the bell and the gear begin, from the top of the screen.
-    var buttonsTop: CGFloat = 0
+    /// Where the bell and the gear are, from the edges of the screen.
+    var buttonsAt = EdgeInsets()
     /// The system takes back or adds pages itself. What it says late about a page long gone mustn't close the one opened since.
     func system(sets new: [Route], in place: Place) {
         let now = paths[place] ?? []
@@ -224,6 +238,7 @@ final class Navigator {
         path.removeAll { $0 == route }
         #else
         for place in paths.keys { paths[place]?.removeAll { $0 == route } }
+        if place == .page(route) { place = .home }
         #endif
     }
     func open(_ item: Item) { if let route = Route(item) { open(route) } }
@@ -232,7 +247,7 @@ final class Navigator {
         #if os(macOS)
         choose(.requests)
         #else
-        place = .library; paths[.library] = [.requests]
+        if SidebarLayout.shared.isThere { place = .page(.requests); paths[place] = [] } else { place = .library; paths[.library] = [.requests] }
         #endif
     }
     /// For names without a page of their own.
@@ -266,6 +281,8 @@ final class Navigator {
         stage = on
         PlayerCard.shared.set(on, speed: speed)
     }
+    /// From the wide player: straight to the lyrics or the queue.
+    func openStage(with new: SidePanel) { showStage(true); panel = new }
     #endif
     #if os(iOS)
     /// Where the player above the tabs begins, on the screen.

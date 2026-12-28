@@ -121,6 +121,25 @@ enum DevTools {
             case "swaptest": Task { await testSwap(); exit(0) }
             case "karaoke": Task { try? await Task.sleep(for: .seconds(1)); Karaoke.shared.turnOn() }
             case "mergetest": Task { await testMerging(); exit(0) }
+            case "featurestest": Task { await testFeatures(); exit(0) }
+            case "picktest": Task { @MainActor in // clicks rows: picktest:x:y of the first, z of the row height
+                try? await Task.sleep(for: .seconds(3))
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.toolbar != nil }) else { exit(1) }
+                NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); try? await Task.sleep(for: .milliseconds(500))
+                @MainActor func click(_ row: Double, _ keys: NSEvent.ModifierFlags = [], times: Int = 1) async {
+                    for n in 1...times { for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                        if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: Double(parts[1])!, y: window.frame.height - Double(parts[2])! - row * 40), modifierFlags: keys, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: type == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
+                        try? await Task.sleep(for: .milliseconds(40))
+                    } }
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+                @MainActor func tell(_ what: String) { print(what, SongSelection.shared.songs.compactMap(\.index), "playing", Player.shared.track?.index ?? 0) }
+                await click(1); tell("click 2:"); await click(4, .shift); tell("shift 5:"); await click(2, .command); tell("command 3:"); await click(6, .command); tell("command 7:")
+                photograph(to: parts[3])
+                await click(3); tell("click 4:"); await click(5, times: 2); tell("double 6:")
+                exit(0)
+            }
+            case "chosen": Task { try? await Task.sleep(for: .seconds(4)); await choose() }
             case "liststest": Task { await testLists(); exit(0) }
             case "toggletest": Task { await testToggling(); exit(0) }
             case "tour": Task { await tour(parts[1]); exit(0) }

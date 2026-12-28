@@ -11,7 +11,7 @@ import glob, json, os, plistlib, re, subprocess, sys
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 german = plistlib.loads(subprocess.run(["plutil", "-convert", "xml1", "-o", "-", f"{root}/Resources/de.lproj/Localizable.strings"], check=True, capture_output=True).stdout)
 # Texts of the shared Parts carry both languages, and the test steps are only for us.
-skipped = {"DevTools.swift", "ListsTest.swift", "SettingsTest.swift"} | {os.path.basename(p) for p in glob.glob(f"{root}/Sources/viebTune/Parts/*.swift")}
+skipped = {"DevTools.swift", "ListsTest.swift", "FeaturesTest.swift", "SettingsTest.swift"} | {os.path.basename(p) for p in glob.glob(f"{root}/Sources/viebTune/Parts/*.swift")}
 
 used = {}
 for path in glob.glob(sys.argv[1] + "/**/*.stringsdata", recursive=True):
