@@ -17,6 +17,9 @@ dist/
 *.af
 *.afdesign
 
+# Settings for one Mac only, see scripts/build.sh
+scripts/local.env
+
 # Never commit secrets
 *.p12
 *.p8
@@ -25,4 +28,5 @@ dist/
 __pycache__/
 
 # Local icon drafts
-design/
+design/*
+!design/store/

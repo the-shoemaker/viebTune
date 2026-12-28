@@ -43,16 +43,17 @@ struct LyricsPanel: View {
             let layout = LyricsLayout(fontSize: font, topInset: topInset, bottomInset: bottomInset, horizontalPadding: padding, textShadow: 0)
             ZStack {
                 switch session.state {
-                case .nothingPlaying: message("quote.bubble", "Nothing Playing", nil)
+                case .nothingPlaying: message("quote.bubble", say("Nothing Playing"), nil)
                 case .loading:
                     // Only if it takes a while: most songs have theirs right away.
                     ProgressView().controlSize(.regular).tint(.white).transition(.asymmetric(insertion: .opacity.animation(.easeIn(duration: 0.3).delay(0.7)), removal: .opacity.animation(.easeOut(duration: 0.15))))
                 case .notFound: notFound
+                case .off: off
                 case .found:
                     if let lyrics = session.lyrics { content(lyrics, layout: layout).id(session.songKey).transition(.asymmetric(insertion: .opacity, removal: .identity)) }
                 }
             }
-            .animation(LyricsSettings.motion, value: settings.alignment)
+            .animation(LyricsSettings.swing, value: settings.alignment)
             .animation(LyricsSettings.motion, value: settings.scale)
             .opacity(session.leavingAt == nil ? 1 : 0)
             .animation(session.leavingAt == nil ? nil : .easeOut(duration: 0.24), value: session.leavingAt == nil)
@@ -97,7 +98,7 @@ struct LyricsPanel: View {
     @ViewBuilder
     private func content(_ lyrics: Lyrics, layout: LyricsLayout) -> some View {
         if lyrics.instrumental {
-            message("pianokeys", "Instrumental", nil)
+            message("pianokeys", say("Instrumental"), nil)
         } else if !lyrics.isSynced || settings.syncOff {
             PlainLyricsView(lyrics: lyrics, layout: layout, unsyncedSource: !lyrics.isSynced)
         } else if settings.displayMode == .karaoke {
@@ -117,9 +118,20 @@ struct LyricsPanel: View {
         .padding(24)
     }
 
+    private var off: some View {
+        VStack(spacing: 14) {
+            message("quote.bubble", say("Look Up Lyrics Online?"), say("Title, artist, album and length of the songs you play or download are sent to \(LyricsProvider.places). Nothing else goes along."))
+            HStack {
+                Button("Look Up Lyrics") { session.turnOn() }
+                Button("Choose File…") { session.importFile() }
+            }
+            .buttonStyle(.glass)
+        }
+    }
+
     private var notFound: some View {
         VStack(spacing: 14) {
-            message("quote.bubble", "No Lyrics Found", Platform.name == "iOS" ? "You can also open a lyrics file." : "You can also drop a lyrics file here.")
+            message("quote.bubble", say("No Lyrics Found"), Platform.name == "iOS" ? say("You can also open a lyrics file.") : say("You can also drop a lyrics file here."))
             HStack {
                 Button("Search Again") { session.retry() }
                 Button("Choose File…") { session.importFile() }
@@ -160,7 +172,7 @@ struct LyricsMenu: View {
                 Picker("Text Size", selection: $settings.scale) {
                     Text("Small").tag(0.8); Text("Normal").tag(1.0); Text("Large").tag(1.25); Text("Huge").tag(1.6)
                 }
-                Section(offset == 0 ? "Timing" : String(format: "Timing (%+.1f s)", offset)) {
+                Section(offset == 0 ? say("Timing") : say("Timing") + String(format: " (%+.1f s)", offset)) {
                     Button("Lyrics Earlier") { session.setOffset(offset - 0.2) }
                     Button("Lyrics Later") { session.setOffset(offset + 0.2) }
                     Button("Reset Timing") { session.setOffset(0) }.disabled(offset == 0)
@@ -173,7 +185,7 @@ struct LyricsMenu: View {
                 #if os(macOS)
                 Button("Save Lyrics…") { session.exportFile() }.disabled(source == nil)
                 #endif
-                if let source { Text("Source: \(source)") }
+                if let source { Text("Source: \(source == "Local file" || source == "File" ? say("Local file") : source)") }
             }
             .labelStyle(.iconOnly)
             .menuIndicator(.hidden)

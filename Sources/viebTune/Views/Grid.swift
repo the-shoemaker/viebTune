@@ -50,13 +50,14 @@ struct Card: View {
                 }
                 .modifier(CoverSource(id: spot, hovering: hovering))
                 .padding(.bottom, 7)
-            Text(item.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+            Text(item.title).font(.scaled(size: 13, weight: .medium)).lineLimit(1)
             HStack(spacing: 4) {
                 DownloadMark(item: item, size: 11)
-                if !line.isEmpty { Text(line).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).contentTransition(.opacity) }
+                RatingMark(item: item)
+                if !line.isEmpty { Text(line).font(.scaled(size: 12)).foregroundStyle(.secondary).lineLimit(1).contentTransition(.opacity) }
             }
             if !alone, let facts, keepsLine || !facts.isEmpty {
-                Text(facts.isEmpty ? " " : facts).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).contentTransition(.opacity)
+                Text(facts.isEmpty ? " " : facts).font(.scaled(size: 12)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).contentTransition(.opacity)
                     .transition(.opacity)
             }
         }
@@ -78,19 +79,19 @@ enum SortOrder: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .title: "Name"
-        case .artist: "Artist"
-        case .added: "Recently Added"
-        case .played: "Recently Played"
-        case .year: "Newest Release"
-        case .oldest: "Oldest Release"
-        case .plays: "Most Played"
-        case .rating: "Rating"
-        case .own: "Original Order"
-        case .album: "Album"
-        case .quality: "Quality"
-        case .length: "Length"
-        case .random: "Random"
+        case .title: say("Name")
+        case .artist: say("Artist")
+        case .added: say("Recently Added")
+        case .played: say("Recently Played")
+        case .year: say("Newest Release")
+        case .oldest: say("Oldest Release")
+        case .plays: say("Most Played")
+        case .rating: say("Rating")
+        case .own: say("Original Order")
+        case .album: say("Album")
+        case .quality: say("Quality")
+        case .length: say("Length")
+        case .random: say("Random")
         }
     }
 
@@ -104,6 +105,21 @@ enum SortOrder: String, Codable, CaseIterable, Identifiable {
     }
 
     @MainActor func sort(_ items: [Item]) -> [Item] {
+        // Thousands of names take a moment, and pages ask again every time something on them changes.
+        guard items.count > 150, [.title, .artist, .album].contains(self) else { return sorted(items) }
+        if let i = Self.done.firstIndex(where: { $0.order == self && $0.items == items }) {
+            let hit = Self.done.remove(at: i)
+            Self.done.append(hit)
+            return hit.sorted
+        }
+        let new = sorted(items)
+        Self.done.append((self, items, new))
+        if Self.done.count > 6 { Self.done.removeFirst() }
+        return new
+    }
+    @MainActor private static var done: [(order: SortOrder, items: [Item], sorted: [Item])] = []
+
+    @MainActor private func sorted(_ items: [Item]) -> [Item] {
         switch self {
         case .title: return Self.alphabetical(items, by: \.sortKey)
         case .artist:
@@ -190,7 +206,7 @@ struct CoverSizeSlider: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "square.grid.3x3.fill").font(.system(size: 13)).foregroundStyle(.secondary)
+            Image(systemName: "square.grid.3x3.fill").font(.scaled(size: 13)).foregroundStyle(.secondary)
             #if os(iOS)
             Slider(value: Binding(get: { Double(size.step) }, set: { new in
                 let new = CoverSize.steps[min(max(Int(new.rounded()), 0), CoverSize.steps.count - 1)]
@@ -213,7 +229,7 @@ struct CoverSizeSlider: View {
                 .labelsHidden()
                 .accessibilityLabel("Cover Size")
             #endif
-            Image(systemName: "square.fill").font(.system(size: 17)).foregroundStyle(.secondary)
+            Image(systemName: "square.fill").font(.scaled(size: 17)).foregroundStyle(.secondary)
         }
     }
 }
@@ -239,14 +255,15 @@ struct CoverSizePreview: View {
         let items = Array(SortOrder.played.sort(LibraryStore.shared.albums ?? []).prefix(columns * rows))
         VStack(spacing: 8) {
             Color.clear
-                .frame(width: width, height: page.height * scale)
+                // As wide as there's room, never pushing anything wider: the room is only known once it's been laid out.
+                .frame(maxWidth: width).frame(height: page.height * scale)
                 .overlay(alignment: .topLeading) {
                     LazyVGrid(columns: size.columns, alignment: .leading, spacing: size.rowSpacing) {
                         ForEach(items) { item in
                             VStack(alignment: .leading, spacing: 2) {
                                 Artwork(path: item.thumb, pixels: 400, shape: .rounded(10)).padding(.bottom, 7)
-                                Text(item.title).font(.system(size: 13, weight: .medium))
-                                Text(item.artistName).font(.system(size: 12)).foregroundStyle(.secondary)
+                                Text(item.title).font(.scaled(size: 13, weight: .medium))
+                                Text(item.artistName).font(.scaled(size: 12)).foregroundStyle(.secondary)
                             }
                             .lineLimit(1)
                         }
@@ -259,7 +276,7 @@ struct CoverSizePreview: View {
                 .background(.background)
                 .clipShape(.rect(cornerRadius: corner, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(.primary.opacity(0.14), lineWidth: 1) }
-            Text(columns == 1 ? "1 per row" : "\(columns) per row").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit().contentTransition(.numericText())
+            Text(columns == 1 ? "1 per row" : "\(columns) per row").font(.scaled(size: 12)).foregroundStyle(.secondary).monospacedDigit().contentTransition(.numericText())
         }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0 }
@@ -272,12 +289,14 @@ struct CoverSizePreview: View {
 struct ArrangeControls: View {
     @Binding var order: Sorting
     let options: [SortOrder]
+    var filter: Binding<RatingFilter>?
     @State private var sizing = false
     private var nav: Navigator { .shared }
 
     var body: some View {
         let asList = nav.asList
         HStack(spacing: 8) {
+            if let filter { RatingFilterMenu(filter: filter) }
             SortMenu(sorting: $order, options: options) { if !asList { Divider(); Button("Cover Size…", systemImage: "square.resize") { sizing = true }.menuActionDismissBehavior(.enabled) } }
                 // The grid behind it changes while you slide.
                 .popover(isPresented: $sizing, arrowEdge: .bottom) { CoverSizeSlider().frame(width: 260).padding(18).presentationCompactAdaptation(.popover) }
@@ -324,7 +343,7 @@ struct Covers: View {
     private func rows(_ items: [Item]) -> some View { ForEach(items) { ItemRow(item: $0, width: width, space: space, collection: collection) } }
     private func cards(_ items: [Item]) -> some View { ForEach(items) { Card(item: $0, subtitle: subtitle?($0), collection: collection, space: space) } }
     private func header(_ part: LetterSection) -> some View {
-        Text(part.letter).font(.system(size: 15, weight: .bold)).foregroundStyle(.secondary)
+        Text(part.letter).font(.scaled(size: 15, weight: .bold)).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, Navigator.shared.asList ? 14 : 0).padding(.bottom, Navigator.shared.asList ? 4 : -8)
             .padding(.leading, Navigator.shared.asList ? rowInset : 0)
             .accessibilityAddTraits(.isHeader)
@@ -372,7 +391,7 @@ struct LetterIndex: View {
             Color.clear
             VStack(spacing: 0) {
                 ForEach(letters, id: \.self) { letter in
-                    Text(letter).font(.system(size: min(11, step * 0.78), weight: .semibold)).foregroundStyle(current == letter ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                    Text(letter).font(.scaled(size: min(11, step * 0.78), weight: .semibold)).foregroundStyle(current == letter ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                         // Close to the edge, away from the covers. The whole width can be touched.
                         .frame(width: 13).padding(.trailing, Self.edge).frame(width: Self.width, height: step, alignment: .trailing)
                 }
@@ -395,7 +414,7 @@ struct LetterIndex: View {
                 .onEnded { _ in withAnimation(.easeOut(duration: 0.25)) { current = nil } })
             .overlay(alignment: .topTrailing) {
                 if let current, let i = letters.firstIndex(of: current) {
-                    Text(current).font(.system(size: 26, weight: .bold)).frame(width: 54, height: 54).glassEffect(.regular, in: .circle)
+                    Text(current).font(.scaled(size: 26, weight: .bold)).frame(width: 54, height: 54).glassEffect(.regular, in: .circle)
                         .offset(x: -34, y: min(max(CGFloat(i) * step + step / 2 - 27, 0), max(total - 54, 0))).transition(.scale(scale: 0.6, anchor: .trailing).combined(with: .opacity)).allowsHitTesting(false)
                 }
             }
@@ -427,7 +446,7 @@ extension Item {
         guard let count else { return nil }
         switch kind {
         case .playlist: return songs(count)
-        case .collection: let what = subtype == "artist" ? "artist" : "album"; return "\(count) \(what)\(count == 1 ? "" : "s")"
+        case .collection: return subtype == "artist" ? artists(count) : albums(count)
         default: return nil
         }
     }
@@ -464,7 +483,7 @@ struct ItemRow: View {
                 .modifier(CoverSource(id: spot, hovering: hovering))
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title).fontWeight(.medium)
-                if width <= 620, told != nil || !item.artistName.isEmpty || item.holds != nil { FadingLine(fact: told, isColumn: true) { Text([item.holds, item.artistName.isEmpty ? nil : item.artistName, item.year.map(String.init)].compactMap { $0 }.joined(separator: " • ")) }.font(.system(size: rowFont - 1.5)).foregroundStyle(.secondary) }
+                if width <= 620, told != nil || !item.artistName.isEmpty || item.holds != nil { FadingLine(fact: told, isColumn: true) { Text([item.holds, item.artistName.isEmpty ? nil : item.artistName, item.year.map(String.init)].compactMap { $0 }.joined(separator: " • ")) }.font(.scaled(size: rowFont - 1.5)).foregroundStyle(.secondary) }
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -476,13 +495,14 @@ struct ItemRow: View {
                 if let holds = item.holds { column(holds, 0.14) }
                 // Numbers end and words begin on one line.
                 if let told, told.hasSuffix(" play") || told.hasSuffix(" plays") { ColumnFact(told).foregroundStyle(.secondary).frame(width: min(width * 0.14, 96), alignment: .trailing).frame(width: width * 0.14, alignment: .leading) } else { column(told ?? item.genre, 0.14) }
-                if [.album, .artist].contains(item.kind) { Stars(item: item, size: 10).opacity(hovering || LibraryStore.shared.stars(item) > 0 ? 1 : 0) }
+                if [.album, .artist].contains(item.kind), Rating.isOn { Stars(item: item, size: 10).opacity(hovering || LibraryStore.shared.stars(item) > 0 ? 1 : 0) }
             }
             // With columns, its place stays free in every row, or they wouldn't line up.
+            if width <= 620 { RatingMark(item: item, size: 12) }
             if width > 620 { Color.clear.frame(width: 13, height: 13).overlay { DownloadMark(item: item, size: 13) } } else { DownloadMark(item: item, size: 13) }
-            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+            Image(systemName: "chevron.right").font(.scaled(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
         }
-        .font(.system(size: rowFont))
+        .font(.scaled(size: rowFont))
         .padding(.horizontal, rowInset)
         .frame(height: 58)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(hovering ? 0.07 : 0)))
@@ -503,32 +523,35 @@ struct GridPage: View {
     let title: String
     let items: [Item]?
     let kind: Item.Kind
-    var emptyText = "Nothing here yet."
+    var emptyText = say("Nothing Here Yet")
+    var emptyHint: String?
     @AppStorage private var order: Sorting
     @State private var sorted: [Item] = []
     @State private var letters: [LetterSection]?
     @State private var find = ""
+    @State private var filter = RatingFilter.all
 
-    init(title: String, items: [Item]?, kind: Item.Kind, emptyText: String = "Nothing here yet.", sort: SortOrder? = nil) {
-        self.title = title; self.items = items; self.kind = kind; self.emptyText = emptyText
-        // Pages opened from a shelf start the way the shelf was sorted and share one memory.
-        _order = AppStorage(wrappedValue: Sorting(sort ?? .title), sort == nil ? "sort.\(title)" : "sort.shelf.\(sort!.rawValue)")
+    init(title: String, items: [Item]?, kind: Item.Kind, emptyText: String = say("Nothing Here Yet"), emptyHint: String? = nil, sort: SortOrder? = nil, memory: String = "") {
+        self.title = title; self.items = items; self.kind = kind; self.emptyText = emptyText; self.emptyHint = emptyHint
+        // `memory` is what the order is kept under, the same in every language. Pages opened from a shelf start the way the shelf was sorted and share one memory.
+        _order = AppStorage(wrappedValue: Sorting(sort ?? .title), sort == nil ? "sort.\(memory)" : "sort.shelf.\(sort!.rawValue)")
     }
 
     var body: some View {
         Group {
             if items == nil { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-            else if items?.isEmpty == true { ContentUnavailableView(emptyText, systemImage: "music.note") }
+            else if items?.isEmpty == true { empty }
             else {
                 ScrollViewReader { scroll in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
                             HStack {
-                                PageTitle(title)
+                                PageHeading(title)
                                 Spacer()
-                                ArrangeControls(order: $order, options: SortOrder.options(for: kind))
+                                if kind == .playlist { NewPlaylistButton() }
+                                ArrangeControls(order: $order, options: SortOrder.options(for: kind), filter: kind == .album || kind == .artist ? $filter : nil)
                             }
-                            if sorted.isEmpty, !find.isEmpty { NothingFound(text: find) }
+                            if sorted.isEmpty, !find.isEmpty { NothingFound(text: find) } else if sorted.isEmpty, filter != .all { NoneRated() }
                             Covers(items: sorted, letters: letters).environment(\.sortedBy, order.order)
                                 // The arrows and lines of the rows end well before the letters.
                                 .padding(.trailing, letters != nil && Navigator.shared.asList ? 14 : 0)
@@ -545,13 +568,48 @@ struct GridPage: View {
         .onChange(of: items, initial: true) { arrange() }
         .onChange(of: order) { withAnimation(.smooth(duration: 0.3)) { arrange() } }
         .onChange(of: find) { arrange() }
-        .modifier(FindInPage(text: $find, prompt: "Find in \(title)"))
+        .onChange(of: filter) { withAnimation(.smooth(duration: 0.3)) { arrange() } }
+        .onChange(of: Extras.shared.ratings) { filter = .all; arrange() }
+        .modifier(FindInPage(text: $find, prompt: say("Find in \(title)")))
+    }
+
+    /// Nothing there, or nothing that could be loaded: that's not the same.
+    @ViewBuilder private var empty: some View {
+        let store = LibraryStore.shared
+        if store.isOffline, [.artist, .album, .playlist].contains(kind) {
+            ContentUnavailableView {
+                Label("No Downloaded \(title)", systemImage: store.offlineMode ? "airplane" : "wifi.exclamationmark")
+            } description: { Text("Without a connection, only downloaded music is shown.") } actions: {
+                if store.offlineMode { Button("Go Online") { store.offlineMode = false } } else { Button("Try Again") { store.reload() } }
+            }
+        } else if let problem = store.problem {
+            ContentUnavailableView { Label("Couldn’t Load This", systemImage: "wifi.exclamationmark") } description: { Text(problem) } actions: { Button("Try Again") { store.reload() } }
+        } else {
+            ContentUnavailableView {
+                Label(emptyText, systemImage: kind == .artist ? "music.microphone" : kind == .playlist ? "music.note.list" : kind == .collection ? "rectangle.stack" : "music.note")
+            } description: { if let emptyHint { Text(emptyHint) } } actions: { if kind == .playlist { NewPlaylistButton(isWide: true).fontWeight(.semibold) } }
+        }
     }
 
     private func arrange() {
-        sorted = order.sort((items ?? []).found(by: find))
+        let all = items ?? []
+        // Sorting thousands of names by hand takes a moment: coming back to a page finds it done.
+        // Not by rating, which changes without the list changing.
+        let keeps = order.order != .rating && filter == .all
+        if keeps, let kept = Arranged.kept.first(where: { $0.order == order && $0.find == find && $0.items == all }) {
+            sorted = kept.sorted; letters = kept.letters; return
+        }
+        sorted = order.sort(filter.among(all).found(by: find))
         letters = LetterSection.parts(of: sorted, by: order.order)
+        if keeps { Arranged.keep((all, order, find, sorted, letters)) }
     }
+}
+
+/// The last few pages as they were sorted.
+@MainActor private enum Arranged {
+    typealias Page = (items: [Item], order: Sorting, find: String, sorted: [Item], letters: [LetterSection]?)
+    static var kept: [Page] = []
+    static func keep(_ page: Page) { kept.insert(page, at: 0); if kept.count > 6 { kept.removeLast() } }
 }
 
 extension EnvironmentValues {
@@ -559,12 +617,12 @@ extension EnvironmentValues {
     @Entry var keepsFactLine = true
 }
 
-struct PageTitle: View {
+struct PageHeading: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
         #if os(macOS)
-        Text(text).font(.system(size: 30, weight: .bold)).lineLimit(2)
+        Text(text).font(.scaled(size: 30, weight: .bold)).lineLimit(2).accessibilityAddTraits(.isHeader)
         #else
         Color.clear.frame(width: 0, height: 0).navigationTitle(text).toolbarTitleDisplayMode(.large)
         #endif
@@ -573,7 +631,7 @@ struct PageTitle: View {
 
 extension View {
     func pagePadding() -> some View {
-        frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, pageMargin).padding(.top, pageTop).padding(.bottom, 28).holdsPlace()
+        frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, pageMargin).padding(.top, pageTopRoom).padding(.bottom, 28).holdsPlace()
     }
     #if os(iOS)
     /// The width of a phone doesn't change.
@@ -595,8 +653,8 @@ struct SectionLink: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Text(title).font(.system(size: 19, weight: .bold))
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(.secondary).offset(x: hovering ? 3 : 0)
+                Text(title).font(.scaled(size: 19, weight: .bold))
+                Image(systemName: "chevron.right").font(.scaled(size: 13, weight: .bold)).foregroundStyle(.secondary).offset(x: hovering ? 3 : 0)
             }
             .contentShape(Rectangle())
         }
@@ -607,6 +665,70 @@ struct SectionLink: View {
     }
 }
 
+/// A grid for a few covers that stays calm while the page gets narrower or wider, as when the queue slides in. The system's fits
+/// its columns anew at every step, so the covers grow, snap back and grow again. Here nothing changes as long as all of them
+/// fit in one row, and when they have to move to another, they glide there.
+private struct GlidingGrid<Content: View>: View {
+    let size: CoverSize, count: Int
+    @ViewBuilder let content: Content
+    @State private var columns: Int?
+
+    var body: some View {
+        GlidingLayout(size: size, columns: columns.map(CGFloat.init)) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: Int.self) { [size, count] in min(size.perRow($0.size.width), max(count, 1)) } action: { new in
+                if columns == nil || Platform.reduceMotion { columns = new } else { withAnimation(.smooth(duration: 0.4)) { columns = new } }
+            }
+    }
+}
+
+private struct GlidingLayout: Layout {
+    let size: CoverSize
+    /// How many beside each other. In between two numbers, every cover is on its way from one place to the other. Nil: as many as fit.
+    var columns: CGFloat?
+    var animatableData: CGFloat {
+        get { columns ?? 0 }
+        set { if columns != nil { columns = newValue } }
+    }
+
+    /// Every cover's place with exactly this many columns, and the height of it all.
+    private func places(_ n: Int, _ width: CGFloat, _ views: Subviews) -> (frames: [CGRect], height: CGFloat) {
+        let fill = (width - CGFloat(n - 1) * size.spacing) / CGFloat(n)
+        // All in one row: they don't stretch to the margin, so they needn't change with it. As big as in the rows above and below.
+        let side = max(min(fill, n >= views.count ? size.shelf : size.width * 1.5), 1)
+        var frames: [CGRect] = [], y: CGFloat = 0
+        for start in stride(from: 0, to: views.count, by: n) {
+            let heights = (start..<min(start + n, views.count)).map { views[$0].sizeThatFits(ProposedViewSize(width: side, height: nil)).height }
+            for (i, height) in heights.enumerated() { frames.append(CGRect(x: CGFloat(i) * (side + size.spacing), y: y, width: side, height: height)) }
+            y += (heights.max() ?? 0) + size.rowSpacing
+        }
+        return (frames, max(y - size.rowSpacing, 0))
+    }
+
+    private func now(_ width: CGFloat, _ views: Subviews) -> (frames: [CGRect], height: CGFloat) {
+        guard !views.isEmpty else { return ([], 0) }
+        let most = views.count, wanted = columns ?? CGFloat(size.perRow(width))
+        let low = min(max(Int(wanted.rounded(.down)), 1), most), part = wanted - CGFloat(low)
+        let a = places(low, width, views)
+        guard part > 0.001, low < most else { return a }
+        let b = places(low + 1, width, views)
+        func mix(_ x: CGFloat, _ y: CGFloat) -> CGFloat { x + (y - x) * part }
+        return (zip(a.frames, b.frames).map { CGRect(x: mix($0.minX, $1.minX), y: mix($0.minY, $1.minY), width: mix($0.width, $1.width), height: mix($0.height, $1.height)) }, mix(a.height, b.height))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 600, height: 0)).width
+        guard width.isFinite else { return CGSize(width: width, height: 0) }
+        return CGSize(width: width, height: now(width, subviews).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, now(bounds.width, subviews).frames) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(width: frame.width, height: nil))
+        }
+    }
+}
+
 /// Some covers under a heading, on Home, artist pages and in search results.
 struct Shelf: View {
     enum Display: String, Codable, CaseIterable, Identifiable {
@@ -614,7 +736,7 @@ struct Shelf: View {
         /// Only for songs: one big picture with them beside it.
         case feature
         var id: String { rawValue }
-        var title: String { switch self { case .row: "Row"; case .grid: "Grid"; case .cards: "Compact Cards"; case .list: "List"; case .feature: "Big Cover with Songs" } }
+        var title: String { switch self { case .row: say("Row"); case .grid: say("Grid"); case .cards: say("Compact Cards"); case .list: say("List"); case .feature: say("Big Cover with Songs") } }
         var symbol: String { switch self { case .row: "square.split.2x1"; case .grid: "square.grid.2x2"; case .cards: "rectangle.grid.1x2"; case .list: "list.bullet"; case .feature: "square.leadinghalf.filled" } }
         /// How many are shown unless you choose.
         var usual: Int { switch self { case .row: 24; case .grid: 6; case .cards: 8; case .list: 6; case .feature: 6 } }
@@ -643,8 +765,11 @@ struct Shelf: View {
                 switch display {
                 case .row:
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 18) {
-                            ForEach(items) { Card(item: $0, subtitle: subtitle($0)).frame(width: size.shelf) }
+                        // All there at once for a usual row: a lazy one works out what fits while the queue or lyrics panel slides open,
+                        // drops covers on the way and doesn't bring them back when it closes. Only very long rows are lazy.
+                        Group {
+                            if items.count > 60 { LazyHStack(alignment: .top, spacing: 18) { cards } }
+                            else { HStack(alignment: .top, spacing: 18) { cards } }
                         }
                         .padding(.horizontal, pageMargin)
                         #if os(macOS)
@@ -657,7 +782,10 @@ struct Shelf: View {
                     .scrollClipDisabled()
                     #endif
                 case .grid:
-                    LazyVGrid(columns: size.columns, alignment: .leading, spacing: size.rowSpacing) { ForEach(items) { Card(item: $0, subtitle: subtitle($0)) } }
+                    Group {
+                        if items.count > 60 { LazyVGrid(columns: size.columns, alignment: .leading, spacing: size.rowSpacing) { ForEach(items) { Card(item: $0, subtitle: subtitle($0)) } } }
+                        else { GlidingGrid(size: size, count: items.count) { ForEach(items) { Card(item: $0, subtitle: subtitle($0)) } } }
+                    }
                         .environment(\.keepsFactLine, anyFacts)
                         .padding(.horizontal, pageMargin)
                 case .cards:
@@ -682,6 +810,8 @@ struct Shelf: View {
             .environment(\.playSong, { play($0, false) })
         }
     }
+
+    private var cards: some View { ForEach(items) { Card(item: $0, subtitle: subtitle($0)).frame(width: size.shelf) } }
 
     @Environment(\.sortedBy) private var sortedBy
     /// Room for the line with the year and plays only where a cover has something to say there.
@@ -710,18 +840,18 @@ struct CompactCard: View {
 
     var body: some View {
         let isArtist = item.kind == .artist
-        Button { Haptics.tap(); if item.kind == .track, let playSong { playSong(item) } else { Navigator.shared.open(item, from: spot, radius: isArtist ? 999 : 0) } } label: {
+        Button { if item.kind == .track, let playSong { playSong(item) } else { Navigator.shared.open(item, from: spot, radius: isArtist ? 999 : 0) } } label: {
             HStack(spacing: 13) {
                 Artwork(path: item.thumb, pixels: 160, shape: isArtist ? .circle : .rounded(0), symbol: isArtist ? "music.microphone" : "music.note")
                     .frame(width: isArtist ? height - 12 : height, height: isArtist ? height - 12 : height)
                     .modifier(CoverSource(id: spot, hovering: hovering)).padding(.leading, isArtist ? 6 : 0)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(item.title).font(.system(size: 13, weight: .semibold)).lineLimit(detail.isEmpty ? 2 : 1)
-                    if !detail.isEmpty || fact != nil { FadingLine(fact: fact) { Text(detail) }.font(.system(size: 11.5)).foregroundStyle(.secondary) }
+                    Text(item.title).font(.scaled(size: 13, weight: .semibold)).lineLimit(detail.isEmpty ? 2 : 1)
+                    if !detail.isEmpty || fact != nil { FadingLine(fact: fact) { Text(detail) }.font(.scaled(size: 11.5)).foregroundStyle(.secondary) }
                 }
                 .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 if hovering {
-                    Button { if item.kind == .track, let playSong { playSong(item) } else { Player.shared.play(item) } } label: { Image(systemName: "play.fill").font(.system(size: 13)).frame(width: 30, height: 30).contentShape(Circle()) }
+                    Button { if item.kind == .track, let playSong { playSong(item) } else { Player.shared.play(item) } } label: { Image(systemName: "play.fill").font(.scaled(size: 13)).frame(width: 30, height: 30).contentShape(Circle()) }
                         .buttonStyle(.plain).help("Play").accessibilityLabel("Play").transition(.opacity)
                 }
             }

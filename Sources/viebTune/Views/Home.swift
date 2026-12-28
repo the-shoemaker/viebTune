@@ -5,7 +5,7 @@ struct HomeShelf: Codable, Hashable, Identifiable {
     enum Content: String, Codable, CaseIterable, Identifiable {
         case albums, artists, playlists, songs
         var id: String { rawValue }
-        var title: String { rawValue.capitalized }
+        var title: String { switch self { case .albums: say("Albums"); case .artists: say("Artists"); case .playlists: say("Playlists"); case .songs: say("Songs") } }
         var kind: Item.Kind { self == .albums ? .album : self == .artists ? .artist : self == .songs ? .track : .playlist }
         var orders: [SortOrder] {
             switch self {
@@ -49,28 +49,31 @@ struct HomeShelf: Codable, Hashable, Identifiable {
     var limit = Shelf.Display.row.usual
     static let limits = [4, 6, 8, 10, 12, 16, 24, 50]
 
-    var title: String { name.isEmpty ? automaticTitle : name }
+    /// The standard shelf with playlists has always been saved with its English name.
+    var title: String { name.isEmpty ? automaticTitle : name == "Playlists" ? say("Playlists") : name }
     private var orderName: String {
         switch order {
-        case .added: "Recently Added"
-        case .played: "Recently Played"
-        case .plays: "Most Played"
-        case .rating: "Top Rated"
-        case .year: "New Releases"
-        case .oldest: "Oldest"
-        case .quality: "Best Quality"
-        case .random: "Random"
+        case .added: say("Recently Added")
+        case .played: say("Recently Played")
+        case .plays: say("Most Played")
+        case .rating: say("Top Rated")
+        case .year: say("New Releases")
+        case .oldest: say("Oldest")
+        case .quality: say("Best Quality")
+        case .random: say("Random")
         case .title, .artist, .own, .album, .length: ""
         }
     }
     /// What the list of shelves tells about it.
-    var summary: String { [origin.title == nil ? "" : orderName, display.title, "up to \(limit)"].filter { !$0.isEmpty }.joined(separator: " • ") }
+    var summary: String { [origin.title == nil ? "" : orderName, display.title, say("up to \(limit)")].filter { !$0.isEmpty }.joined(separator: " • ") }
     var automaticTitle: String {
         // Short: a shelf from a collection, genre or album goes by its name.
         if let title = origin.title { return title }
         // "Recently Added" alone has always meant albums.
         let what = content == .albums && !orderName.isEmpty && order != .random ? "" : content.title
-        return [orderName, what].filter { !$0.isEmpty }.joined(separator: " ")
+        guard !orderName.isEmpty, !what.isEmpty else { return orderName + what }
+        // "Most Played Artists". Other languages put it another way.
+        return String(localized: "shelf title", defaultValue: "\(orderName) \(what)")
     }
 
     /// A fresh one that looks like the one you set up last.
@@ -172,8 +175,21 @@ extension HomeShelf {
 @MainActor @Observable
 final class HomeLayout {
     static let shared = HomeLayout()
-    var shelves: [HomeShelf] { didSet { if let data = try? JSONEncoder().encode(shelves) { UserDefaults.standard.set(data, forKey: "homeShelves") } } }
+    private var all: [HomeShelf] { didSet { if let data = try? JSONEncoder().encode(all) { UserDefaults.standard.set(data, forKey: "homeShelves") } } }
+    /// Those by rating keep their place while ratings are switched off, but nobody sees them.
+    var shelves: [HomeShelf] {
+        get { Rating.isOn ? all : all.filter { $0.order != .rating } }
+        set {
+            var new = newValue
+            if !Rating.isOn { for (i, shelf) in all.enumerated() where shelf.order == .rating { new.insert(shelf, at: min(i, new.count)) } }
+            all = new
+        }
+    }
+    var isStandard: Bool { all == HomeShelf.standard }
+    func reset() { all = HomeShelf.standard }
     var isEditing = false
+    /// The same editor, over the settings.
+    var editsFromSettings = false
     /// Opens the editor right at this shelf.
     var edited: UUID?
     /// What a new shelf starts with.
@@ -184,7 +200,7 @@ final class HomeLayout {
         shelves.swapAt(i, i + steps)
     }
     private init() {
-        shelves = UserDefaults.standard.data(forKey: "homeShelves").flatMap { try? JSONDecoder().decode([HomeShelf].self, from: $0) } ?? HomeShelf.standard
+        all = UserDefaults.standard.data(forKey: "homeShelves").flatMap { try? JSONDecoder().decode([HomeShelf].self, from: $0) } ?? HomeShelf.standard
         latest = UserDefaults.standard.data(forKey: "latestShelf").flatMap { try? JSONDecoder().decode(HomeShelf.self, from: $0) }
     }
 }
@@ -214,16 +230,12 @@ struct HomePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
                 #if os(macOS)
-                HStack {
-                    PageTitle("Home")
-                    Spacer()
-                    Button { layout.isEditing = true } label: { Label("Customize", systemImage: "slider.horizontal.3") }.buttonStyle(QuietButton(small: true)).help("Choose what this page shows")
-                }
+                PageHeading(say("Home"))
                 .padding(.horizontal, pageMargin)
                 // Closer to its shelves than they are to each other.
                 .padding(.bottom, -14)
                 #else
-                TabTitle(text: "Home", passed: $passed).padding(.horizontal, pageMargin).padding(.bottom, -20)
+                TabTitle(text: say("Home"), passed: $passed).padding(.horizontal, pageMargin).padding(.bottom, -20)
                 #endif
                 ZStack(alignment: .top) {
                 if let filled {
@@ -232,11 +244,18 @@ struct HomePage: View {
                         Shelf(title: one.shelf.title, items: Array(one.items.prefix(one.shelf.limit)), all: Array(one.items.prefix(400)), sort: one.shelf.order, display: one.shelf.display, source: one.shelf.content == .songs ? one.shelf.origin.item : nil)
                             .environment(\.shelfMenu, AnyView(menu(one.shelf)))
                     }
+                    if !filled.isEmpty {
+                        // At the end, out of the way: it's needed now and then, not every time the page opens.
+                        // Liquid glass, as in GlassFin.
+                        Button { layout.isEditing = true } label: { Label("Customize Home…", systemImage: "slider.horizontal.3") }
+                            .buttonStyle(QuietButton(small: true))
+                            .help("Choose which shelves Home shows, their order and look")
+                            .frame(maxWidth: .infinity).padding(.top, 6)
+                    }
                     if filled.isEmpty {
-                        ContentUnavailableView {
-                            Label("Nothing to Show", systemImage: "square.stack")
-                        } description: { Text("Your shelves are empty.") } actions: { Button("Customize") { layout.isEditing = true } }
-                            .frame(minHeight: 320)
+                        // In the middle of what's left below the title.
+                        EmptyHome().frame(maxWidth: .infinity)
+                            .containerRelativeFrame(.vertical) { height, _ in max(height * 0.72, 360) }
                     }
                     }
                     .transition(.opacity)
@@ -247,18 +266,23 @@ struct HomePage: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             #if os(macOS)
-            .padding(.top, pageTop)
+            .padding(.top, pageTopRoom)
             #else
             .padding(.top, 4)
             #endif
-            .padding(.bottom, 28).holdsPlace()
+            // Clear of the fade under the play bar (and the tabs on iPhone) once it's scrolled to the end, so the last thing on the page is fully there.
+            #if os(macOS)
+            .padding(.bottom, 28 + 46).holdsPlace()
+            #else
+            .padding(.bottom, 28 + 64).holdsPlace()
+            #endif
         }
         .background(alignment: .top) { CoverWash(paths: colors, strength: 1.2) }
         #if os(iOS)
-        .tabTitle("Home", passed: passed)
+        .tabTitle(say("Home"), passed: passed)
         #endif
         .sheet(isPresented: $layout.isEditing) { HomeEditor() }
-        .onChange(of: Needs(shelves: layout.shelves, albums: store.albums, artists: store.artists, playlists: store.playlists, revision: store.ratings.count + SongIndex.shared.revision * 10000), initial: true) { fill() }
+        .onChange(of: Needs(shelves: layout.shelves, albums: store.albums, artists: store.artists, playlists: store.playlists, revision: store.ratings.hashValue ^ SongIndex.shared.revision ^ (store.problem == nil ? 0 : 1)), initial: true) { fill() }
         .task(id: [layout.shelves.compactMap(\.needs).joined(separator: ","), "\(store.playlistRevision)", store.client?.serverID ?? ""]) {
             guard let client = store.client, let library = store.library?.id else { return }
             var done = Set<String>()
@@ -293,11 +317,93 @@ struct HomePage: View {
     }
 
     private func fill() {
-        guard store.albums != nil else { filled = nil; waited = true; return }
-        let new = layout.shelves.compactMap { shelf in shelf.items(collections: collections).flatMap { $0.isEmpty ? nil : Filled(shelf: shelf, items: $0) } }
+        guard store.albums != nil else { filled = store.problem == nil ? nil : []; waited = true; return }
+        var new = layout.shelves.compactMap { shelf in shelf.items(collections: collections).flatMap { $0.isEmpty ? nil : Filled(shelf: shelf, items: $0) } }
+        // For pictures of the empty page.
+        if AppInfo.isDemo, AppInfo.env["VIEBTUNE_SHOW"]?.contains("emptyhome") == true { new = [] }
         if let server = store.client?.serverID { Self.last = (server, new, collections) }
         defer { settled = true }
         if !settled, !waited { filled = new } else { withAnimation(.smooth(duration: 0.3)) { filled = new } }
+    }
+}
+
+/// Home with nothing on it, and why: no connection, an empty library, or shelves that find nothing.
+private struct EmptyHome: View {
+    private var store: LibraryStore { .shared }
+    @State private var trying = false
+
+    private enum Why { case offline, offlineMode, failed, emptyLibrary, emptyShelves }
+    private var why: Why {
+        if store.offlineMode { return .offlineMode }
+        if store.isOffline { return .offline }
+        if store.problem != nil { return .failed }
+        return store.albums?.isEmpty == true ? .emptyLibrary : .emptyShelves
+    }
+
+    var body: some View {
+        let why = why
+        VStack(spacing: 0) {
+            Image(systemName: symbol(why))
+                .font(.scaled(size: 30, weight: .medium))
+                .foregroundStyle(.secondary)
+                .symbolEffect(.pulse, isActive: trying)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 76, height: 76)
+                .glassEffect(.regular, in: .circle)
+                .padding(.bottom, 20)
+            Text(title(why)).font(.title3.weight(.semibold))
+                .padding(.bottom, 6)
+            Text(detail(why)).font(.callout).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: 340)
+                .padding(.bottom, 22)
+            action(why)
+        }
+        .animation(.smooth(duration: 0.3), value: why)
+        .transition(.opacity)
+    }
+
+    private func symbol(_ why: Why) -> String {
+        switch why {
+        case .offline, .failed: "wifi.exclamationmark"
+        case .offlineMode: "airplane"
+        case .emptyLibrary: "music.note.house"
+        case .emptyShelves: "square.stack"
+        }
+    }
+    private func title(_ why: Why) -> String {
+        switch why {
+        case .offline: say("Your Server Can’t Be Reached")
+        case .offlineMode: say("You’re Offline")
+        case .failed: say("Your Music Didn’t Load")
+        case .emptyLibrary: say("Your Library Is Empty")
+        case .emptyShelves: say("Nothing on Your Shelves")
+        }
+    }
+    private func detail(_ why: Why) -> String {
+        switch why {
+        case .offline, .offlineMode: Downloads.shared.tracks.isEmpty ? say("Without a connection, Home shows only downloaded music, and nothing is downloaded yet.") : say("Without a connection, Home shows only downloaded music, and none of it is on your shelves.")
+        case .failed: store.problem ?? ""
+        case .emptyLibrary: say("Once there’s music in your library, it shows up here.")
+        case .emptyShelves: say("Your shelves found nothing to show. Choose others, or go back to the standard ones.")
+        }
+    }
+
+    @ViewBuilder private func action(_ why: Why) -> some View {
+        switch why {
+        case .offline:
+            Button {
+                Task { trying = true; await store.reconnect(); trying = false }
+            } label: { Label(trying ? "Trying…" : "Try Again", systemImage: "arrow.clockwise") }
+                .buttonStyle(QuietButton()).disabled(trying)
+        case .offlineMode:
+            Button { store.offlineMode = false } label: { Label("Go Online", systemImage: "wifi") }.buttonStyle(QuietButton())
+        case .failed:
+            Button { store.reload() } label: { Label("Try Again", systemImage: "arrow.clockwise") }.buttonStyle(QuietButton())
+        case .emptyLibrary:
+            EmptyView()
+        case .emptyShelves:
+            Button { HomeLayout.shared.isEditing = true } label: { Label("Customize Home…", systemImage: "slider.horizontal.3") }.buttonStyle(QuietButton())
+        }
     }
 }
 
@@ -370,12 +476,12 @@ private struct WaitingShelves: View {
 
 extension HomeShelf {
     @MainActor func deletion(_ run: @escaping @MainActor () -> Void) -> Question {
-        Question(title: "Delete the shelf “\(title)”?", message: "Only the shelf goes. Your music stays.", verb: "Delete") { Haptics.drop(); run() }
+        Question(title: say("Delete the shelf “\(title)”?"), message: say("Only the shelf goes. Your music stays."), verb: say("Delete")) { Haptics.drop(); run() }
     }
 }
 extension Question {
     @MainActor static var standardShelves: Question {
-        Question(title: "Go back to the standard shelves?", message: "Your own shelves are removed from Home.", verb: "Back to Standard") { withAnimation { HomeLayout.shared.shelves = HomeShelf.standard } }
+        Question(title: say("Go back to the standard shelves?"), message: say("Your own shelves are removed from Home."), verb: say("Back to Standard")) { withAnimation { HomeLayout.shared.reset() } }
     }
 }
 
@@ -388,18 +494,20 @@ struct HomeEditor: View {
     @State private var choosing = false
 
     var body: some View {
-        DialogStack(path: $path, title: title, confirm: { _ in ("Done", { dismiss() }) }) { step in
+        DialogStack(path: $path, title: title, confirm: { _ in (say("Done"), { dismiss() }) }) { step in
             switch step {
-            case nil: list
-            case .edit(let id): ShelfEditor(shelf: shelf(id), chooseOrigin: { path.append(.origin(id)) }) { path = []; remove(id) }
+            case nil: list.partLands().environmentObject(AppSettings.nav)
+            case .edit(let id):
+                ShelfEditor(shelf: shelf(id), chooseOrigin: { path.append(.origin(id)) }) { path = []; remove(id) }
+                    .partLands().environmentObject(AppSettings.nav)
             case .origin(let id):
                 let one = shelf(id)
                 OriginForm(content: one.wrappedValue.content, chosen: one.wrappedValue.origin) { one.wrappedValue.come(from: $0); path = [.edit(id)] }
             }
         } extra: { step in
             if step == nil {
-                Button("Add Shelf…", systemImage: "plus", action: new).buttonStyle(QuietButton())
-                AskButton("Back to Standard…", .standardShelves).buttonStyle(QuietButton()).disabled(layout.shelves == HomeShelf.standard)
+                Button("Add Shelf…", systemImage: "plus", action: new).buttonStyle(QuietButton()).spot("Add Shelf…")
+                AskButton(say("Back to Standard…"), .standardShelves).buttonStyle(QuietButton()).disabled(layout.isStandard).spot("home/Back to Standard…")
             }
         }
         // On top, where you see it. From there it can be moved.
@@ -412,9 +520,9 @@ struct HomeEditor: View {
 
     private func title(_ step: Step?) -> String {
         switch step {
-        case nil: "Customize Home"
+        case nil: say("Customize Home")
         case .edit(let id): shelf(id).wrappedValue.title
-        case .origin: "From"
+        case .origin: say("From")
         }
     }
 
@@ -430,7 +538,7 @@ struct HomeEditor: View {
                 if !layout.shelves.isEmpty {
                     ReorderList(entries: layout.shelves, rowHeight: Self.rowHeight) { from, to in
                         layout.shelves.insert(layout.shelves.remove(at: from), at: to)
-                    } row: { row($0) }
+                    } row: { row($0).spot("shelf/" + $0.id.uuidString) }
                     .background(.primary.opacity(0.06), in: .rect(cornerRadius: 18, style: .continuous))
                 }
             }
@@ -441,8 +549,8 @@ struct HomeEditor: View {
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         .safeAreaBar(edge: .bottom, spacing: 0) {
             VStack(spacing: 4) {
-                Button(action: new) { Label("Add Shelf…", systemImage: "plus").frame(maxWidth: .infinity).padding(.vertical, 5) }.buttonStyle(.glass).controlSize(.large).fontWeight(.semibold)
-                AskButton("Back to Standard…", .standardShelves).buttonStyle(.plain).font(.system(size: 15)).foregroundStyle(.secondary).padding(8).disabled(layout.shelves == HomeShelf.standard)
+                Button(action: new) { Label("Add Shelf…", systemImage: "plus").frame(maxWidth: .infinity).padding(.vertical, 5) }.buttonStyle(.glass).controlSize(.large).fontWeight(.semibold).spot("Add Shelf…")
+                AskButton(say("Back to Standard…"), .standardShelves).buttonStyle(.plain).font(.scaled(size: 15)).foregroundStyle(.secondary).padding(8).disabled(layout.isStandard).spot("home/Back to Standard…")
             }
             .padding(.horizontal, 20).padding(.top, 10)
         }
@@ -452,7 +560,7 @@ struct HomeEditor: View {
     #if os(macOS)
     private static let rowHeight: CGFloat = 50
     #else
-    private static let rowHeight: CGFloat = 62
+    private static var rowHeight: CGFloat { 62 * TextScale.now }
     #endif
 
     private func row(_ shelf: HomeShelf) -> some View {
@@ -461,11 +569,11 @@ struct HomeEditor: View {
                 Image(systemName: shelf.content.symbol).foregroundStyle(.secondary).frame(width: 24)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(shelf.title).foregroundStyle(.primary)
-                    Text(shelf.summary).font(.system(size: rowFont - 2)).foregroundStyle(.secondary)
+                    Text(shelf.summary).font(.scaled(size: rowFont - 2)).foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+                Image(systemName: "chevron.right").font(.scaled(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
             }
             .padding(.leading, 14).frame(maxHeight: .infinity).contentShape(Rectangle())
         }
@@ -489,8 +597,8 @@ private struct ShelfWizard: View {
     @State private var path: [Step] = []
 
     var body: some View {
-        DialogStack(path: $path, title: { $0 == nil ? "New Shelf" : $0 == .origin ? shelf.content.title : "Look and Order" }, cancel: { dismiss() },
-                    confirm: { $0 == .look ? ("Add", { add(shelf); dismiss() }) : nil }) { step in
+        DialogStack(path: $path, title: { $0 == nil ? say("New Shelf") : $0 == .origin ? shelf.content.title : say("Look and Order") }, cancel: { dismiss() },
+                    confirm: { $0 == .look ? (say("Add"), { add(shelf); dismiss() }) : nil }) { step in
             switch step {
             case nil:
                 Form {
@@ -527,8 +635,8 @@ private struct ChoiceRow: View {
                 Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 26)
                 Text(title).foregroundStyle(.primary).lineLimit(1)
                 Spacer(minLength: 0)
-                if isOn { Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)) }
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+                if isOn { Image(systemName: "checkmark").font(.scaled(size: 12, weight: .semibold)) }
+                Image(systemName: "chevron.right").font(.scaled(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
             }
             .contentShape(Rectangle())
         }
@@ -577,11 +685,11 @@ private struct OriginForm: View {
     var body: some View {
         Form {
             Section {
-                ChoiceRow(title: "Whole Library", symbol: "music.note.house", isOn: chosen == .everything) { pick(.everything) }
-                if content != .artists { one("An Artist…", "music.microphone", .artist, isOn: { if case .artist = chosen { true } else { false } }()) }
+                ChoiceRow(title: say("Whole Library"), symbol: "music.note.house", isOn: chosen == .everything) { pick(.everything) }
+                if content != .artists { one(say("An Artist…"), "music.microphone", .artist, isOn: { if case .artist = chosen { true } else { false } }()) }
                 if content == .songs {
-                    one("An Album…", "square.stack", .album, isOn: { if case .album = chosen { true } else { false } }())
-                    one("A Playlist…", "music.note.list", .playlist, isOn: { if case .playlist = chosen { true } else { false } }())
+                    one(say("An Album…"), "square.stack", .album, isOn: { if case .album = chosen { true } else { false } }())
+                    one(say("A Playlist…"), "music.note.list", .playlist, isOn: { if case .playlist = chosen { true } else { false } }())
                 }
             } header: { Text("From where?") }
             if let collections = LibraryStore.shared.collections, !collections.isEmpty {
@@ -620,21 +728,23 @@ private struct ShelfLook: View {
                     HStack(spacing: 0) {
                         Image(systemName: shelf.display.symbol).padding(.trailing, 9)
                         Text(shelf.display.title)
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .medium)).padding(.leading, 6)
+                        Image(systemName: "chevron.up.chevron.down").font(.scaled(size: 12, weight: .medium)).padding(.leading, 6)
                     }
                     .foregroundStyle(.primary).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
+            .spot("Show As")
             #else
-            picker
+            picker.spot("Show As")
             #endif
             Picker("Show at Most", selection: $shelf.limit) { ForEach(HomeShelf.limits, id: \.self) { Text("\($0)").tag($0) } }
                 .onChange(of: shelf.display) { old, new in if shelf.limit == old.usual { shelf.limit = new.usual } }
-            Picker("Order", selection: $shelf.order) { ForEach(shelf.content.orders.filter { $0 != .own || shelf.needs != "songs" }) { Text($0.title).tag($0) } }
-            NameField(shelf: $shelf)
+                .spot("Show at Most")
+            Picker("Order", selection: $shelf.order) { ForEach(SortOrder.allowed(shelf.content.orders).filter { $0 != .own || shelf.needs != "songs" }) { Text($0.title).tag($0) } }.spot("Order")
+            NameField(shelf: $shelf).spot("Name")
         } footer: {
-            Text(shelf.order == .rating ? "Only what you’ve rated with four stars or more." : shelf.order == .played || shelf.order == .plays ? "Only what you’ve played." : "")
+            Text(shelf.order == .rating ? (LibraryStore.shared.onlyHearts ? "Only your favorites." : "Only what you’ve rated with four stars or more.") : shelf.order == .played || shelf.order == .plays ? "Only what you’ve played." : "")
         }
         Section("Preview") {
             let items = shelf.items(collections: loaded)
@@ -723,17 +833,18 @@ private struct ShelfEditor: View {
                 Picker("Show", selection: Binding(get: { shelf.content }, set: { shelf.turn(into: $0) })) { ForEach(HomeShelf.Content.allCases) { Text($0.title).tag($0) } }
                 if shelf.content != .playlists {
                     Button(action: chooseOrigin) {
-                        LabeledContent("From") { HStack(spacing: 8) { Text(shelf.origin.title ?? "Whole Library"); Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary) } }.contentShape(Rectangle())
+                        LabeledContent("From") { HStack(spacing: 8) { Text(shelf.origin.title ?? say("Whole Library")); Image(systemName: "chevron.right").font(.scaled(size: 11, weight: .semibold)).foregroundStyle(.tertiary) } }.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .spot("From")
                 }
             }
             ShelfLook(shelf: $shelf)
             #if os(iOS)
-            Section { DeleteButton(title: "Delete Shelf", question: shelf.deletion(remove)) }
+            Section { DeleteButton(title: say("Delete Shelf"), question: shelf.deletion(remove)) }
             #else
             // Down here it has no card around it.
-            Section {} footer: { DeleteButton(title: "Delete Shelf", question: shelf.deletion(remove)) }
+            Section {} footer: { DeleteButton(title: say("Delete Shelf"), question: shelf.deletion(remove)) }
             #endif
         }
         .formStyle(.grouped)

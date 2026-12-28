@@ -7,9 +7,11 @@ struct Notice: View {
     var body: some View {
         ZStack {
             if let text = store.notice {
-                Text(text)
-                    .font(.system(size: 13, weight: .medium))
-                    .multilineTextAlignment(.center)
+                HStack(spacing: 12) {
+                    Text(text).multilineTextAlignment(.center)
+                    if let offer = store.offer { Button(offer.title) { Haptics.tap(); store.notice = nil; offer.run() }.buttonStyle(.plain).fontWeight(.bold).padding(.vertical, 8).contentShape(Rectangle()).padding(.vertical, -8) }
+                }
+                    .font(.scaled(size: 13, weight: .medium))
                     .padding(.horizontal, 18).padding(.vertical, 11)
                     .glassEffect(.regular, in: .capsule)
                     .onTapGesture { store.notice = nil }
@@ -22,7 +24,8 @@ struct Notice: View {
                     .padding(.bottom, 104)
                     #endif
                     .task(id: text) {
-                        try? await Task.sleep(for: .seconds(5))
+                        AccessibilityNotification.Announcement(text).post()
+                        try? await Task.sleep(for: .seconds(store.offer == nil ? 5 : 8))
                         if !Task.isCancelled { store.notice = nil }
                     }
             }
@@ -34,10 +37,14 @@ struct Notice: View {
 /// What has to be confirmed before it happens. The same everywhere: what, what it means, and a red button that says it again.
 struct Question {
     let title: String, message: String, verb: String
+    /// Nothing is lost by it, so the button isn't red.
+    var isHarmless = false
+    /// A second way to go about it.
+    var other: (title: String, run: @MainActor () -> Void)?
     let run: @MainActor () -> Void
 
     @MainActor static func removeDownload(_ item: Item, then: @escaping @MainActor () -> Void = {}) -> Question {
-        Question(title: "Remove the download of “\(item.title)”?", message: "The music stays on your server.", verb: "Remove") { Haptics.drop(); withAnimation { Downloads.shared.remove(item) }; then() }
+        Question(title: say("Remove the download of “\(item.title)”?"), message: say("The music stays on your server."), verb: say("Remove")) { Haptics.drop(); withAnimation { Downloads.shared.remove(item) }; then() }
     }
 }
 
@@ -45,7 +52,8 @@ struct Asks: ViewModifier {
     @Binding var question: Question?
     func body(content: Content) -> some View {
         content.alert(question?.title ?? "", isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }), presenting: question) { q in
-            Button(q.verb, role: .destructive, action: q.run)
+            if let other = q.other { Button(other.title, action: other.run) }
+            Button(q.verb, role: q.isHarmless ? nil : .destructive, action: q.run)
             Button("Cancel", role: .cancel) {}
         } message: { Text($0.message) }
     }
@@ -92,40 +100,46 @@ struct Prompts: ViewModifier {
     @State private var name = ""
     private var store: LibraryStore { .shared }
 
+    private var isBlank: Bool { LibraryStore.name(name) == nil }
+    // The name stays in the question while it goes away.
+    private var renames: String { if case .rename(let p) = nav.prompt, p.kind == .collection { say("Rename Collection") } else { say("Rename Playlist") } }
+    private var deletes: String { if case .delete(let p) = nav.prompt { say("Delete “\(p.title)”?") } else { say("Delete This?") } }
+
     private func shown(_ match: @escaping (Navigator.Prompt) -> Bool) -> Binding<Bool> {
         Binding(get: { active && nav.prompt.map(match) ?? false }, set: { if !$0, active { nav.prompt = nil } })
     }
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: nav.prompt?.id) { if case .rename(let p) = nav.prompt { name = p.title } else { name = "" } }
+            .onChange(of: nav.prompt?.id) { if case .rename(let p) = nav.prompt { name = p.title } else if nav.prompt != nil { name = "" } }
             .alert("New Playlist", isPresented: shown { if case .newPlaylist = $0 { true } else { false } }, presenting: nav.prompt) { prompt in
                 TextField("Name", text: $name)
-                Button("Create") { if case .newPlaylist(let tracks) = prompt, !name.isEmpty { store.createPlaylist(name, tracks: tracks) } }
+                Button("Create") { if case .newPlaylist(let tracks, let home) = prompt { store.createPlaylist(name, tracks: tracks, on: home) } }.disabled(isBlank)
                 Button("Cancel", role: .cancel) {}
             }
             .alert("New Collection", isPresented: shown { if case .newCollection = $0 { true } else { false } }, presenting: nav.prompt) { prompt in
                 TextField("Name", text: $name)
-                Button("Create") { if case .newCollection(let item) = prompt, !name.isEmpty { store.createCollection(name, with: item) } }
+                Button("Create") { if case .newCollection(let item) = prompt { store.createCollection(name, with: item) } }.disabled(isBlank)
                 Button("Cancel", role: .cancel) {}
             }
-            .alert("Rename Playlist", isPresented: shown { if case .rename = $0 { true } else { false } }, presenting: nav.prompt) { prompt in
+            .alert(renames, isPresented: shown { if case .rename = $0 { true } else { false } }, presenting: nav.prompt) { prompt in
                 TextField("Name", text: $name)
-                Button("Rename") { if case .rename(let p) = prompt, !name.isEmpty { store.rename(p, to: name) } }
+                Button("Rename") { if case .rename(let p) = prompt { store.rename(p, to: name) } }.disabled(isBlank)
                 Button("Cancel", role: .cancel) {}
             }
-            .alert("Delete this?", isPresented: shown { if case .delete = $0 { true } else { false } }, presenting: nav.prompt) { prompt in
+            .alert(deletes, isPresented: shown { if case .delete = $0 { true } else { false } }, presenting: nav.prompt) { prompt in
                 Button("Delete", role: .destructive) { if case .delete(let p) = prompt {
                     let gone: Route? = Route(p)
                     nav.path.removeAll { $0 == gone }
-                    if nav.section == gone { nav.section = .playlists }
+                    if nav.section == gone { nav.section = p.kind == .collection ? (p.subtype == "artist" ? .artistCollections : .albumCollections) : .playlists }
                     store.delete(p)
                 } }
                 Button("Cancel", role: .cancel) {}
             } message: { prompt in
-                if case .delete(let p) = prompt { Text("“\(p.title)” is removed from your server. The music stays.") }
+                if case .delete(let p) = prompt { Text(p.kind == .playlist && Downloads.shared.state(of: p) != .none ? "It’s removed from your server, for all your devices, and so is its download here. The music stays." : "It’s removed from your server, for all your devices. The music stays.") }
             }
             .modifier(Asks(question: Binding(get: { if active, case .ask(let q) = nav.prompt { q } else { nil } }, set: { if $0 == nil, active { nav.prompt = nil } })))
+            .modifier(PlaylistSheets(active: active))
             .sheet(isPresented: Binding(get: { active && nav.addsJellyfin }, set: { if !$0, active { nav.addsJellyfin = false } })) { JellyfinSignIn() }
     }
 }
@@ -133,6 +147,8 @@ struct Prompts: ViewModifier {
 /// Before the first sign-in, or when no server can be found. Always dark, in the colours of the icon.
 struct WelcomeView: View {
     private var store: LibraryStore { .shared }
+    @State private var asked: Question?
+    private var signOut: Question { Question(title: say("Sign out?"), message: say("Downloads, history and everything else that belongs to your sign-in is removed from this \(Platform.device). Your music stays on the server."), verb: say("Sign Out")) { store.signOut() } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -141,8 +157,8 @@ struct WelcomeView: View {
                 Record().frame(width: size, height: size).position(x: geo.size.width / 2, y: geo.size.height * 0.5)
             }
             VStack(spacing: 10) {
-                Text(AppInfo.name).font(.system(size: 36, weight: .bold))
-                Text(line).font(.system(size: 16)).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                Text(AppInfo.name).font(.scaled(size: 36, weight: .bold))
+                Text(line).font(.scaled(size: 16)).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 buttons.padding(.top, 18)
             }
             .contentTransition(.opacity)
@@ -158,6 +174,10 @@ struct WelcomeView: View {
         }
         .environment(\.colorScheme, .dark)
         .tint(.white)
+        .asks($asked)
+        #if os(iOS)
+        .overlay(alignment: .top) { Notice().padding(.top, 12) }
+        #endif
         #if os(macOS)
         // Up to the top edge, with only the window buttons on it. The empty item gives the bar the same height as the library's.
         .toolbar { ToolbarItem { Color.clear.frame(width: 1, height: 1) }.sharedBackgroundVisibility(.hidden) }
@@ -168,10 +188,10 @@ struct WelcomeView: View {
 
     private var line: String {
         switch store.phase {
-        case .signedOut, .ready: "The music on your own server."
-        case .waitingForSignIn: Platform.name == "iOS" ? "Waiting for your approval…" : "Approve the sign-in in your browser, then come back here."
+        case .signedOut, .ready: say("The music on your own server.")
+        case .waitingForSignIn: Platform.name == "iOS" ? say("Waiting for your approval…") : say("Approve the sign-in in your browser, then come back here.")
         case .failed(let reason): reason
-        case .connecting: "Connecting to your server…"
+        case .connecting: say("Connecting to your server…")
         }
     }
 
@@ -180,14 +200,19 @@ struct WelcomeView: View {
         VStack(spacing: 12) {
             switch store.phase {
             case .signedOut:
-                Button { store.beginSignIn() } label: { wide("Sign In with Plex") }.buttonStyle(PrimaryButton()).keyboardShortcut(.defaultAction)
-                Button { Navigator.shared.addsJellyfin = true } label: { wide("Connect to Jellyfin…") }.buttonStyle(QuietButton())
+                Button { store.beginSignIn() } label: { wide(say("Sign In with Plex")) }.buttonStyle(PrimaryButton()).keyboardShortcut(.defaultAction)
+                Button { Navigator.shared.addsJellyfin = true } label: { wide(say("Connect to Jellyfin…")) }.buttonStyle(QuietButton())
             case .waitingForSignIn:
                 ProgressView().controlSize(.small).frame(maxHeight: .infinity)
-                Button { store.cancelSignIn() } label: { wide("Cancel") }.buttonStyle(QuietButton())
+                Button { store.cancelSignIn() } label: { wide(say("Cancel")) }.buttonStyle(QuietButton())
             case .failed:
-                Button { store.start() } label: { wide("Try Again") }.buttonStyle(PrimaryButton()).keyboardShortcut(.defaultAction)
-                Button { store.signOut() } label: { wide("Sign Out") }.buttonStyle(QuietButton())
+                Button { store.isSignedIn ? store.start() : store.beginSignIn() } label: { wide(say("Try Again")) }.buttonStyle(PrimaryButton()).keyboardShortcut(.defaultAction)
+                Menu {
+                    if store.isSignedIn { Button("Sign Out…", role: .destructive) { asked = signOut } }
+                    if store.hasPlex || !store.isSignedIn { Button("Connect to Jellyfin…") { Navigator.shared.addsJellyfin = true } }
+                    else { Button("Sign In with Plex") { store.beginSignIn() } }
+                    if !store.isSignedIn { Button("Back") { store.cancelSignIn() } }
+                } label: { wide(say("Other Options")) }.buttonStyle(QuietButton()).menuIndicator(.hidden)
             case .connecting, .ready: ProgressView().controlSize(.small).frame(maxHeight: .infinity)
             }
         }
@@ -200,20 +225,43 @@ struct WelcomeView: View {
 
 /// The record of the icon, big and slowly turning under a light that stands still.
 struct Record: View {
-    @State private var turned = false
+    /// Off for a picture of it, which would cut the shadow off.
+    var hasShadow = true
+    @State private var began = Date.now
+    @State private var stopped: Date?
+    #if os(macOS)
+    /// Left open behind another window, it would keep the Mac busy for nobody.
+    @Environment(\.controlActiveState) private var window
+    private var turns: Bool { window != .inactive && !Platform.reduceMotion }
+    #else
+    private var turns: Bool { !Platform.reduceMotion }
+    #endif
 
     var body: some View {
+        // So slow that thirty pictures a second are plenty.
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !turns)) { now in
+            record(turned: ((stopped ?? now.date).timeIntervalSince(began) * 9).truncatingRemainder(dividingBy: 360))
+        }
+        .accessibilityHidden(true)
+        // Goes on where it stood.
+        .onChange(of: turns, initial: true) {
+            if !turns { stopped = stopped ?? .now } else if let since = stopped { began += Date.now.timeIntervalSince(since); stopped = nil }
+        }
+    }
+
+    private func record(turned: Double) -> some View {
         ZStack {
-            disc.rotationEffect(.degrees(turned ? 360 : 0))
+            // Drawn twice as big: turned at its own size, the fine grooves would look dotted.
+            GeometryReader { g in
+                disc.frame(width: g.size.width * 2, height: g.size.height * 2).scaleEffect(0.5).rotationEffect(.degrees(turned)).position(x: g.size.width / 2, y: g.size.height / 2)
+            }
             AngularGradient(stops: [.init(color: .white.opacity(0), location: 0), .init(color: .white.opacity(0.55), location: 0.11), .init(color: .white.opacity(0), location: 0.2),
                                     .init(color: .black.opacity(0.16), location: 0.36), .init(color: .white.opacity(0), location: 0.52), .init(color: .white.opacity(0.55), location: 0.61),
                                     .init(color: .white.opacity(0), location: 0.7), .init(color: .black.opacity(0.16), location: 0.86), .init(color: .white.opacity(0), location: 1)], center: .center)
                 .blendMode(.sourceAtop)
         }
         .compositingGroup()
-        .shadow(color: .black.opacity(0.35), radius: 40, y: 22)
-        .accessibilityHidden(true)
-        .onAppear { if !Platform.reduceMotion { withAnimation(.linear(duration: 40).repeatForever(autoreverses: false)) { turned = true } } }
+        .shadow(color: .black.opacity(hasShadow ? 0.35 : 0), radius: 40, y: 22)
     }
 
     private var disc: some View {
@@ -232,7 +280,7 @@ struct Record: View {
                 let r = 21 + CGFloat(i) * 0.79
                 var line = Path()
                 line.addArc(center: middle, radius: r * k, startAngle: .degrees(-68), endAngle: .degrees(248), clockwise: false)
-                context.stroke(line, with: .color(Color(red: 0.141, green: 0.086, blue: 0.102).opacity(0.1)), lineWidth: max(0.5, 0.2 * k))
+                context.stroke(line, with: .color(Color(red: 0.141, green: 0.086, blue: 0.102).opacity(0.1)), lineWidth: max(1, 0.2 * k))
             }
             var triangle = Path()
             triangle.move(to: CGPoint(x: 36 * k, y: 2 * k)); triangle.addLine(to: CGPoint(x: 64 * k, y: 2 * k)); triangle.addLine(to: CGPoint(x: 50 * k, y: 35 * k))
@@ -250,6 +298,8 @@ struct JellyfinSignIn: View {
     @State private var code: String?
     @State private var problem: String?
     @State private var work: Task<Void, Never>?
+    private enum Field { case address, name, password }
+    @FocusState private var field: Field?
 
     var body: some View {
         NavigationStack {
@@ -259,12 +309,12 @@ struct JellyfinSignIn: View {
                         #if os(iOS)
                         .keyboardType(.URL).textInputAutocapitalization(.never)
                         #endif
-                        .autocorrectionDisabled()
-                    TextField("Name", text: $name).textContentType(.username).autocorrectionDisabled()
+                        .autocorrectionDisabled().submitLabel(.next).focused($field, equals: .address).onSubmit { field = .name }
+                    TextField("Name", text: $name).textContentType(.username).autocorrectionDisabled().submitLabel(.next).focused($field, equals: .name).onSubmit { field = .password }
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         #endif
-                    SecureField("Password", text: $password).textContentType(.password).onSubmit(signIn)
+                    SecureField("Password", text: $password).textContentType(.password).submitLabel(.go).focused($field, equals: .password).onSubmit(signIn)
                 } footer: {
                     if let problem { Text(problem).foregroundStyle(.red) }
                     else if let code { Text("Enter **\(code)** under Quick Connect in another Jellyfin app.").font(.body) }
@@ -288,6 +338,8 @@ struct JellyfinSignIn: View {
         #if os(macOS)
         .frame(width: 440, height: 330)
         #endif
+        .onAppear { field = address.isEmpty ? .address : .name }
+        .onChange(of: problem) { if let problem { AccessibilityNotification.Announcement(problem).post() } }
         .onDisappear { work?.cancel() }
     }
 

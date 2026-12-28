@@ -10,8 +10,8 @@ extension Double {
     /// 52 min, 1 hr 12 min
     var spoken: String {
         let minutes = Int((self / 60).rounded())
-        if minutes < 1 { return "\(Int(self)) sec" }
-        return minutes < 60 ? "\(minutes) min" : "\(minutes / 60) hr" + (minutes % 60 > 0 ? " \(minutes % 60) min" : "")
+        if minutes < 1 { return say("\(Int(self)) sec") }
+        return minutes < 60 ? say("\(minutes) min") : minutes % 60 == 0 ? say("\(minutes / 60) hr") : say("\(minutes / 60) hr \(minutes % 60) min")
     }
 }
 
@@ -21,18 +21,37 @@ let rowFont: CGFloat = 13
 let rowFont: CGFloat = 15
 #endif
 
+/// The text size chosen in iOS, within what the pages have room for. The Mac has no such setting.
+enum TextScale {
+    #if os(iOS)
+    nonisolated(unsafe) private(set) static var now: CGFloat = 1
+    /// Read once per change: every text on every page asks for it.
+    @MainActor static func update() { now = min(max(UIFontMetrics(forTextStyle: .body).scaledValue(for: 100) / 100, 0.88), 1.3) }
+    #else
+    static let now: CGFloat = 1
+    #endif
+}
+
+extension Font {
+    static func scaled(size: CGFloat, weight: Font.Weight = .regular) -> Font { .system(size: size * TextScale.now, weight: weight) }
+}
+
 /// A toggle you can tell is on. The neutral accent colour would make it grey, as if it were switched off for good.
 struct Switch: View {
-    let title: String
+    private let title: String, symbol: String?
     @Binding var isOn: Bool
     @AppStorage("accent") private var accent = Accent.neutral
-    init(_ title: String, isOn: Binding<Bool>) { self.title = title; _isOn = isOn }
+    init(_ title: LocalizedStringResource, isOn: Binding<Bool>) { self.init(String(localized: title), isOn: isOn) }
+    @_disfavoredOverload
+    init(_ title: String, symbol: String? = nil, isOn: Binding<Bool>) { self.title = title; self.symbol = symbol; _isOn = isOn }
+
+    @ViewBuilder private var label: some View { if let symbol { Label(title, systemImage: symbol) } else { Text(title) } }
 
     var body: some View {
         #if os(macOS)
-        Toggle(title, isOn: $isOn).toggleStyle(Look(on: accent == .neutral ? .green : accent.color))
+        Toggle(isOn: $isOn) { label }.toggleStyle(Look(on: accent == .neutral ? .green : accent.color))
         #else
-        Toggle(title, isOn: $isOn).tint(accent == .neutral ? .green : accent.color)
+        Toggle(isOn: $isOn) { label }.tint(accent == .neutral ? .green : accent.color)
         #endif
     }
 
@@ -43,6 +62,7 @@ struct Switch: View {
         @Environment(\.controlSize) private var size
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.labelsVisibility) private var labels
+        private func flip(_ configuration: Configuration) { withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) { configuration.isOn.toggle() } }
         func makeBody(configuration: Configuration) -> some View {
             let scale: CGFloat = size == .mini ? 0.72 : size == .small ? 0.86 : 1
             HStack(spacing: 8) {
@@ -58,8 +78,11 @@ struct Switch: View {
                 .frame(width: 40 * scale, height: 20 * scale)
                 .opacity(isEnabled ? 1 : 0.45)
                 .contentShape(Capsule())
-                .onTapGesture { withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) { configuration.isOn.toggle() } }
+                .onTapGesture { flip(configuration) }
+                .focusable(interactions: .activate)
+                .onKeyPress(.space) { flip(configuration); return .handled }
             }
+            .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
         }
     }
     #endif
@@ -194,12 +217,22 @@ extension View {
 }
 #endif
 
-func songs(_ n: Int) -> String { n == 1 ? "1 song" : "\(n) songs" }
+func albums(_ n: Int) -> String { n == 1 ? say("1 album") : say("\(n) albums") }
+func artists(_ n: Int) -> String { n == 1 ? say("1 artist") : say("\(n) artists") }
+func songs(_ n: Int) -> String { n == 1 ? say("1 song") : say("\(n) songs") }
 
 /// Slim track that grows under the pointer, like Apple Music's.
 extension Color {
     /// Knobs that can't be moved right now. Solid: a see-through one shows the track ending behind it.
     static func restingKnob(_ scheme: ColorScheme) -> Color { Color(white: scheme == .dark ? 0.46 : 0.93) }
+}
+
+/// Whether a finger is on a slider: then nothing else may follow it.
+@MainActor final class HeldControls {
+    static let shared = HeldControls()
+    private var held = 0
+    var isHeld: Bool { held > 0 }
+    func change(_ on: Bool) { held = max(0, held + (on ? 1 : -1)) }
 }
 
 struct SlimSlider: View {
@@ -211,11 +244,17 @@ struct SlimSlider: View {
     var live = false
     /// With a glass knob, where there's room and it should be clear that it's a slider.
     var knob = false
+    /// Where it's being dragged or was let go, until the value catches up. For times shown beside it.
+    var shown: Binding<Double?>? = nil
     let onChange: (Double) -> Void
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var scheme
     @State private var dragging: Double?
+    /// Falls back by itself when the system takes the touch away.
+    @GestureState private var touching = false
+    /// Where it was let go, held until the value has caught up. Without it the old place flashes up for a moment.
+    @State private var settling: Double?
     @State private var hovering = false
     /// Resting at an end. A little shaking there isn't arriving again.
     @State private var atEnd = false
@@ -237,7 +276,7 @@ struct SlimSlider: View {
             let height: CGFloat = knob ? 6 : active ? 7 : 4
             // The whole knob stays inside.
             let inset: CGFloat = knob ? Self.knobSize.width / 2 : 0, room = max(geo.size.width - 2 * inset, 1)
-            let x = inset + room * fraction(dragging ?? value)
+            let x = inset + room * fraction(dragging ?? settling ?? value)
             ZStack(alignment: .leading) {
                 Capsule().fill(tint.opacity(0.18))
                 Rectangle().fill(tint.opacity(knob && !isEnabled ? 0.3 : active || knob ? 0.95 : 0.7)).frame(width: x)
@@ -258,7 +297,13 @@ struct SlimSlider: View {
                 }
             }
             .contentShape(Rectangle())
+            .onChange(of: touching) {
+                HeldControls.shared.change(touching)
+                if !touching, dragging != nil { dragging = nil; atEnd = false }
+            }
+            .onDisappear { if touching { HeldControls.shared.change(false) } }
             .gesture(DragGesture(minimumDistance: 0)
+                .updating($touching) { _, on, _ in on = true }
                 .onChanged { g in
                     let v = range.lowerBound + min(max((g.location.x - inset) / room, 0), 1) * (range.upperBound - range.lowerBound)
                     // The ends can be felt.
@@ -269,9 +314,25 @@ struct SlimSlider: View {
                     dragging = v
                     if live { onChange(v) }
                 }
-                .onEnded { _ in if let dragging { onChange(dragging) }; dragging = nil; atEnd = false })
+                .onEnded { _ in
+                    // Live, the value is there already: holding the place would only freeze it, and the next change (muting, a fade) would jump.
+                    if let dragging { if !live { settling = dragging }; onChange(dragging) }
+                    dragging = nil; atEnd = false
+                })
         }
         .frame(height: knob ? 22 : 16)
+        .onChange(of: dragging ?? settling) { _, now in shown?.wrappedValue = now }
+        .onChange(of: value) { _, now in
+            guard let goal = settling else { return }
+            // Close enough: a hundredth of the way, at least half a second on a timeline, but never a big share of a short one like the volume.
+            let span = range.upperBound - range.lowerBound
+            if abs(now - goal) <= min(max(span * 0.01, 0.5), span * 0.05) { settling = nil }
+        }
+        .task(id: settling) {
+            guard settling != nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { settling = nil }
+        }
         .pageHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
         .accessibilityRepresentation {
@@ -287,6 +348,8 @@ struct Scrubber: View {
     private var player: Player { .shared }
     @State private var glide = Glide()
     @State private var gliding = false
+    /// Where the scrubber is being dragged: the times follow it.
+    @State private var held: Double?
 
     /// From where the last song was to where the new one is, instead of a jump.
     @MainActor private final class Glide {
@@ -306,8 +369,9 @@ struct Scrubber: View {
         let song = player.current.map { "\($0.id)" }
         TimelineView(.animation(minimumInterval: gliding ? nil : 0.25, paused: !gliding && !player.isPlaying)) { _ in
             let position = min(player.position, max(player.duration, 0)), length = max(player.duration, 1)
-            let slider = SlimSlider(value: glide.share(position / length, of: song) * length, range: 0...length, tint: tint, label: "Position") { player.seek(to: $0) }
-            let elapsed = Text(position.clock).contentTransition(.numericText()), rest = Text("-" + max(0, player.duration - position).clock).contentTransition(.numericText())
+            let slider = SlimSlider(value: glide.share(position / length, of: song) * length, range: 0...length, tint: tint, label: say("Position"), shown: $held) { player.seek(to: $0) }
+            let time = held ?? position
+            let elapsed = Text(time.clock).contentTransition(.numericText()), rest = Text("-" + max(0, player.duration - time).clock).contentTransition(.numericText())
             Group {
                 if stacked {
                     VStack(spacing: 2) {
@@ -322,7 +386,7 @@ struct Scrubber: View {
                     }
                 }
             }
-            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            .font(.scaled(size: 10.5, weight: .medium).monospacedDigit())
             .foregroundStyle(tint.opacity(0.6))
             .animation(.smooth(duration: 0.4), value: song)
         }
@@ -339,7 +403,7 @@ struct Scrubber: View {
 struct Fact: Hashable {
     let symbol: String, text: String
     static func songs(_ n: Int) -> Fact { Fact(symbol: "music.note", text: viebTune.songs(n)) }
-    static func albums(_ n: Int) -> Fact { Fact(symbol: "square.stack", text: n == 1 ? "1 album" : "\(n) albums") }
+    static func albums(_ n: Int) -> Fact { Fact(symbol: "square.stack", text: viebTune.albums(n)) }
     static func length(_ text: String) -> Fact? { text.isEmpty ? nil : Fact(symbol: "clock", text: text) }
     @MainActor static func plays(_ item: Item?) -> Fact? {
         guard Extras.shared.plays, let n = item?.plays, n > 0 else { return nil }
@@ -354,13 +418,13 @@ struct FactLine: View {
         HStack(spacing: size * 1.15) {
             ForEach(facts, id: \.symbol) { fact in
                 HStack(spacing: size * 0.36) {
-                    Image(systemName: fact.symbol).font(.system(size: size * 0.86, weight: .semibold)).foregroundStyle(.primary.opacity(0.7))
+                    Image(systemName: fact.symbol).font(.scaled(size: size * 0.86, weight: .semibold)).foregroundStyle(.primary.opacity(0.7))
                     Text(fact.text).monospacedDigit().contentTransition(.numericText())
                 }
                 .fixedSize().accessibilityElement(children: .combine)
             }
         }
-        .font(.system(size: size, weight: .medium)).foregroundStyle(.primary.opacity(0.85))
+        .font(.scaled(size: size, weight: .medium)).foregroundStyle(.primary.opacity(0.85))
         .minimumScaleFactor(0.8)
     }
 }
@@ -369,7 +433,7 @@ struct FactLine: View {
 struct FormatBadge: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+        Text(text).font(.scaled(size: 9.5, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
             .padding(.horizontal, 5).padding(.vertical, 2)
             .overlay { RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(.secondary.opacity(0.45), lineWidth: 0.8) }
     }
@@ -381,16 +445,22 @@ struct Stars: View {
     @State private var hover: Int?
     private var shows: Bool { Extras.shared.ratings }
     private var store: LibraryStore { .shared }
+    #if os(macOS)
+    private static let reach: CGFloat = 26
+    #else
+    private static let reach: CGFloat = 44
+    #endif
 
     var body: some View {
-        if !shows {} else if store.client?.usesHearts == true { heart.transition(.opacity.combined(with: .scale(scale: 0.8))) } else { stars.transition(.opacity.combined(with: .scale(scale: 0.8))) }
+        if !shows {} else if store.usesHearts(item) { heart.transition(.opacity.combined(with: .scale(scale: 0.8))) } else { stars.transition(.opacity.combined(with: .scale(scale: 0.8))) }
     }
 
     private var heart: some View {
         let on = store.stars(item) > 0
         return Button { Haptics.tick(); store.rate(item, stars: on ? 0 : 5) } label: {
-            Image(systemName: on ? "heart.fill" : "heart").font(.system(size: size + 2))
-                .foregroundStyle(on ? .primary : .secondary).contentTransition(.symbolEffect(.replace)).frame(width: size + 10, height: size + 8).contentShape(Rectangle())
+            Image(systemName: on ? "heart.fill" : "heart").font(.scaled(size: size + 2))
+                .foregroundStyle(on ? .primary : .secondary).contentTransition(.symbolEffect(.replace)).frame(width: max(size + 10, Self.reach), height: Self.reach).contentShape(Rectangle())
+                .padding(.vertical, -(Self.reach - size - 8) / 2).padding(.horizontal, -(max(size + 10, Self.reach) - size - 10) / 2)
         }
         .buttonStyle(.plain)
         .help(on ? "Remove from favorites" : "Add to favorites").accessibilityLabel("Favorite").accessibilityAddTraits(on ? .isSelected : [])
@@ -401,15 +471,17 @@ struct Stars: View {
         HStack(spacing: 1) {
             ForEach(1...5, id: \.self) { i in
                 Image(systemName: shown >= Double(i) ? "star.fill" : shown >= Double(i) - 0.5 ? "star.leadinghalf.filled" : "star")
-                    .font(.system(size: size))
+                    .font(.scaled(size: size))
                     .foregroundStyle(shown >= Double(i) - 0.5 ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-                    .frame(width: size + 4, height: size + 6)
+                    // Easier to hit than they look.
+                    .frame(width: size + 4, height: Self.reach)
                     .contentShape(Rectangle())
                     .pageHover { hover = $0 ? i : (hover == i ? nil : hover) }
                     // The same star again removes the rating.
                     .onTapGesture { Haptics.tick(); store.rate(item, stars: store.stars(item) == Double(i) ? 0 : Double(i)) }
             }
         }
+        .padding(.vertical, -(Self.reach - size - 6) / 2)
         .help("Rate with 1 to 5 stars. Click the same star again to remove the rating.")
         .accessibilityElement()
         .accessibilityLabel("Rating")
@@ -427,7 +499,7 @@ struct PlayingMenu: View {
     var body: some View {
         if let track = Player.shared.track {
             Menu { ItemMenu(item: track, isPlaying: true) } label: {
-                Image(systemName: "ellipsis").font(.system(size: size, weight: .semibold)).frame(width: size + 18, height: size + 18).contentShape(Circle())
+                Image(systemName: "ellipsis").font(.scaled(size: size, weight: .semibold)).frame(width: size + 18, height: size + 18).contentShape(Circle())
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("More for this song").accessibilityLabel("More")
         }
@@ -483,13 +555,8 @@ struct ItemMenu: View {
             Divider()
         }
         if [.track, .album, .artist, .playlist, .collection].contains(item.kind) { DownloadMenuItem(item: item); Divider() }
-        Menu("Add to Playlist", systemImage: "text.badge.plus") {
-            Button("New Playlist…") { withTracks { nav.prompt = .newPlaylist($0) } }
-            Divider()
-            ForEach((store.playlists ?? []).filter { !$0.smart }) { target in
-                Button(target.title) { withTracks { store.add($0, to: target) } }
-            }
-        }
+        AddToPlaylistMenu(withTracks: withTracks)
+        RateMenu(item: item)
         if item.kind == .track, !isPlaying { Toggle("Play in Mono", systemImage: "speaker.wave.1", isOn: mono) }
         if item.kind == .album || item.kind == .artist {
             let type = item.kind == .artist ? "artist" : "album"
@@ -500,19 +567,33 @@ struct ItemMenu: View {
                     Button(target.title) { store.add(item, toCollection: target) }
                 }
             }
-            if let collection, !collection.smart { Button("Remove from Collection", systemImage: "minus.circle") { store.remove(item, fromCollection: collection) } }
+            .disabled(!store.canEdit)
+            if let collection, !collection.smart { Button("Remove from Collection", systemImage: "minus.circle") { store.remove(item, fromCollection: collection) }.disabled(!store.canEdit) }
         }
         if let playlist, !playlist.smart, item.playlistItemID != nil || item.playlistEntry != nil {
-            Button("Remove from Playlist", systemImage: "minus.circle") { store.remove(item, from: playlist) }
+            Button("Remove from Playlist", systemImage: "minus.circle") { store.remove(item, from: playlist) }.disabled(!store.canEdit)
         }
+        #if os(macOS)
+        if SidebarLayout.canPin(item) {
+            let pinned = SidebarLayout.shared.isPinned(item)
+            Button(pinned ? "Remove from Sidebar" : "Pin to Sidebar", systemImage: pinned ? "pin.slash" : "pin") { SidebarLayout.shared.pin(item, !pinned) }
+        }
+        #endif
         if item.kind == .collection {
             Divider()
-            Button(role: .destructive) { nav.prompt = .delete(item) } label: { TrashLabel("Delete Collection…") }
+            Button("Rename…", systemImage: "pencil") { nav.prompt = .rename(item) }.disabled(!store.canEdit)
+            Button(role: .destructive) { nav.prompt = .delete(item) } label: { TrashLabel("Delete Collection…") }.disabled(!store.canEdit)
         }
         if item.kind == .playlist {
             Divider()
-            if !item.smart { Button("Rename…", systemImage: "pencil") { nav.prompt = .rename(item) } }
-            Button(role: .destructive) { nav.prompt = .delete(item) } label: { TrashLabel("Delete Playlist…") }
+            Group {
+                if item.smart { Button("Rename…", systemImage: "pencil") { nav.prompt = .rename(item) } } else {
+                    Button("Add Songs…", systemImage: "plus") { nav.playlistSheet = .fill(item) }
+                    Button("Edit Playlist…", systemImage: "pencil") { nav.playlistSheet = .edit(item) }
+                }
+                Button(role: .destructive) { nav.prompt = .delete(item) } label: { TrashLabel("Delete Playlist…") }
+            }
+            .disabled(!store.canEdit)
         }
     }
 }

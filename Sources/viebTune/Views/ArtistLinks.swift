@@ -68,24 +68,26 @@ struct GoToArtist: View {
 /// An artist's name that leads to their page. With several, pressing it asks which one.
 struct ArtistLink: View {
     let item: Item
-    @State private var choices: [Credit] = []
-    @State private var choosing = false
+    private struct Choice: Identifiable { let id = UUID(), credits: [Credit] }
+    @State private var choice: Choice?
 
     var body: some View {
-        LinkText(item.artistName) {
-            let all = Credit.all(of: item)
-            if all.count > 1 { choices = all; choosing = true }
-            else if let one = all.first, one.artist != nil { one.open() }
-            else { Navigator.shared.openArtist(of: item) }
+        LinkText(item.artistName, action: press)
+        .task(id: item.id) { // for screenshots: VIEBTUNE_SHOW="play next player credits" presses the names
+            guard AppInfo.isDemo, item.kind == .track, AppInfo.env["VIEBTUNE_SHOW"]?.contains("credits") == true else { return }
+            try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { press() }
+            guard let last = choice?.credits.last, AppInfo.env["VIEBTUNE_SHOW"]?.contains("creditspick") == true else { return }
+            try? await Task.sleep(for: .seconds(2)); print("PICK", last.name); pick(last)
         }
-        .popover(isPresented: $choosing, arrowEdge: .bottom) {
+        .popover(item: $choice, arrowEdge: .bottom) { choice in
+            // The names come with it: read from the view instead, the popover opened with the empty list from before.
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(choices) { credit in
-                    Button { choosing = false; Haptics.tap(); credit.open() } label: {
+                ForEach(choice.credits) { credit in
+                    Button { pick(credit) } label: {
                         HStack(spacing: 12) {
                             if let artist = credit.artist { Artwork(path: artist.thumb, pixels: 120, shape: .circle).frame(width: 34, height: 34) }
                             else { Image(systemName: "magnifyingglass").foregroundStyle(.secondary).frame(width: 34, height: 34) }
-                            Text(credit.name).font(.system(size: 15, weight: .medium)).lineLimit(1)
+                            Text(credit.name).font(.scaled(size: 15, weight: .medium)).lineLimit(1)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 14).padding(.vertical, 6).contentShape(Rectangle())
@@ -95,6 +97,18 @@ struct ArtistLink: View {
             }
             .padding(.vertical, 8).frame(minWidth: 210, maxWidth: 300).foregroundStyle(.primary).presentationCompactAdaptation(.popover)
         }
+    }
+
+    private func pick(_ credit: Credit) {
+        choice = nil
+        credit.open()
+    }
+
+    private func press() {
+        let all = Credit.all(of: item)
+        if all.count > 1 { choice = Choice(credits: all) }
+        else if let one = all.first, one.artist != nil { one.open() }
+        else { Navigator.shared.openArtist(of: item) }
     }
 }
 

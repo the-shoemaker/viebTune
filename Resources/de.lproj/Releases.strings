@@ -1,0 +1,81 @@
+"Out in the open" = "Für alle da";
+"viebTune for the Mac is on GitHub, free for everyone. From now on it can update itself: it asks once, and you can change that under About." = "viebTune für den Mac gibt es jetzt kostenlos auf GitHub. Ab jetzt kann es sich selbst aktualisieren: Es fragt einmal, und unter «Über» kannst du das ändern.";
+"People who open viebTune for the first time see the welcome again." = "Wer viebTune zum ersten Mal öffnet, sieht wieder die Begrüssung.";
+/* What the newer versions brought. The older ones stay English. */
+
+"Improvements" = "Verbesserungen";
+
+/* 1.5.26 */
+"Now in German too" = "Jetzt auch auf Deutsch";
+"viebTune speaks German. It follows the language of your device, or the one you choose for the app in the system’s settings." = "viebTune spricht Deutsch. Es richtet sich nach der Sprache deines Geräts, oder nach der, die du in den Systemeinstellungen für die App wählst.";
+"Settings and About look and work the same as in our other apps. Search finds every setting, in English and German." = "Einstellungen und «Über» sehen aus und funktionieren wie in unseren anderen Apps. Die Suche findet jede Einstellung, auf Deutsch und Englisch.";
+"Servers and Lidarr show at a glance whether they’re connected." = "Bei Servern und Lidarr siehst du auf einen Blick, ob sie verbunden sind.";
+"Dates and times are written the same way everywhere: 28.12.2026 and 14:05." = "Datum und Uhrzeit stehen überall gleich da: 28.12.2026 und 14:05.";
+"Adding songs to a playlist on iPhone, Add stays in sight while you search." = "Fügst du auf dem iPhone Songs zu einer Playlist hinzu, bleibt «Hinzufügen» beim Suchen sichtbar.";
+"On iPhone, Create in the question for a new playlist needed a second tap." = "Auf dem iPhone brauchte «Erstellen» bei einer neuen Playlist einen zweiten Druck.";
+"On iPhone, the buttons to add songs to a playlist and to edit it were cut off." = "Auf dem iPhone waren die Tasten zum Hinzufügen und Bearbeiten bei Playlists abgeschnitten.";
+
+/* 1.5.25 */
+"Ratings everywhere, and a smoother way back" = "Bewertungen überall, und schneller zurück";
+"One switch turns ratings on or off for the whole app. On, you can rate, sort and filter songs, albums and artists, and find them all on their own page in the library." = "Ein Schalter stellt Bewertungen in der ganzen App an oder aus. Sind sie an, kannst du Songs, Alben und Künstler bewerten, sortieren und filtern, und findest sie auf einer eigenen Seite in der Mediathek.";
+"Playlists have an editor: change the name and the order, take songs out, and search for songs to add. Adding something twice asks first." = "Playlists lassen sich bearbeiten: Name und Reihenfolge ändern, Songs herausnehmen und neue suchen. Kommt etwas doppelt dazu, fragt die App zuerst.";
+"Settings have a General page, and the Mac shows them in their own window." = "Die Einstellungen haben eine Seite «Allgemein», und auf dem Mac ein eigenes Fenster.";
+"Once in a while, the app can show a notice about an important update. You can turn that off under General." = "Ab und zu kann die App auf ein wichtiges Update hinweisen. Ausschalten kannst du das unter «Allgemein».";
+"Empty pages, a missing server and Offline Mode say what’s going on and what you can do about it." = "Leere Seiten, ein fehlender Server und der Offline-Modus sagen, was los ist und was du tun kannst.";
+"On the Mac, downloads start at once, and wait for a server that’s away instead of giving up." = "Auf dem Mac beginnen Downloads sofort, und sie warten auf einen Server, der weg ist, statt aufzugeben.";
+"On iPhone, the buttons at the top are back right after you swipe back from an album, and you can open the next one at once." = "Auf dem iPhone sind die Tasten oben sofort wieder da, wenn du aus einem Album zurückwischst, und du kannst gleich das nächste öffnen.";
+"Wiping down the big player works every time, and it closes smoothly into the small one." = "Den grossen Player nach unten zu wischen klappt jedes Mal, und er geht sauber in den kleinen über.";
+
+/* 1.5.24 */
+"Tidier requests" = "Aufgeräumte Anfragen";
+"Request buttons are as wide as their cover and stay that way. They change smoothly from Request to Requested, and fill up while something downloads." = "Die Tasten zum Anfragen sind so breit wie ihr Cover und bleiben es. Sie wechseln weich von «Anfragen» zu «Angefragt» und füllen sich, während etwas geladen wird.";
+"On iPhone, choosing an artist in the player closes it right away." = "Wählst du auf dem iPhone im Player einen Künstler, schliesst er sich sofort.";
+"Pressing the names of a song with several artists could open an empty bubble. The names are there at once now, and one that isn’t in your library leads straight to its search." = "Bei einem Song mit mehreren Künstlern konnte ein Druck auf die Namen eine leere Blase öffnen. Die Namen sind jetzt sofort da, und einer, der nicht in deiner Mediathek ist, führt direkt zur Suche.";
+"Request buttons under small covers no longer lie over each other." = "Tasten zum Anfragen unter kleinen Covern liegen nicht mehr übereinander.";
+"Artists with a tall picture under Not in Your Library no longer push their name and button down." = "Künstler mit einem hohen Bild unter «Nicht in deiner Mediathek» schieben Name und Taste nicht mehr nach unten.";
+
+/* 1.5.23 */
+"Cleaner on the way back" = "Sauberer Rückweg";
+"On the Mac, going back to Home left the page’s magnifying glass beside the bell for a moment. It now goes at once." = "Auf dem Mac blieb beim Zurück zur Startseite kurz die Lupe der Seite neben der Glocke stehen. Sie geht jetzt sofort.";
+"While the page before slid back in, a strip of the old one showed at the right edge." = "Während die vorherige Seite hereinglitt, war am rechten Rand ein Streifen der alten zu sehen.";
+
+/* 1.5.22 */
+"Swipe back" = "Zurückwischen";
+"On the Mac, swipe right with two fingers on the trackpad to go back from a page, as in Safari. Over songs, the same swipe still adds to the queue." = "Wisch auf dem Mac mit zwei Fingern auf dem Trackpad nach rechts, um von einer Seite zurückzugehen, wie in Safari. Über Songs reiht dieselbe Bewegung weiterhin ein.";
+"On the Mac, Esc empties a search field and stays in it. Pressed again, it leaves the field." = "Auf dem Mac leert Esc ein Suchfeld und bleibt darin. Nochmals gedrückt verlässt es das Feld.";
+"A swipe on a song that the system interrupts no longer adds the song to the queue." = "Unterbricht das System ein Wischen über einem Song, landet er nicht mehr in der Warteschlange.";
+
+/* 1.5.21 */
+"Settings you can find" = "Einstellungen, die man findet";
+"Search in the settings. Type what you have in mind, like “dark mode”, “wifi” or “clear cache”: it knows other words for things and forgives typos. Opening a result leads to the setting and lights it up." = "Such in den Einstellungen. Tipp, was dir einfällt, etwa «dark mode», «WLAN» oder «Cache leeren»: Die Suche kennt andere Wörter und verzeiht Tippfehler. Ein Ergebnis führt zur Einstellung und lässt sie aufleuchten.";
+"On the Mac, ⌘F puts the cursor in the field, the arrow keys go through the results and Return opens one." = "Auf dem Mac setzt ⌘F den Cursor ins Feld, die Pfeiltasten gehen durch die Ergebnisse, und die Eingabetaste öffnet eines.";
+
+/* 1.5.20 */
+"A tidier lock screen" = "Ein aufgeräumter Sperrbildschirm";
+"On iPhone, the star on the lock screen is now off until you want it: Settings › Playback › Star on Lock Screen. When it’s off, nothing is in its place." = "Auf dem iPhone ist der Stern auf dem Sperrbildschirm jetzt aus, bis du ihn willst: Einstellungen › Wiedergabe › Stern auf dem Sperrbildschirm. Ist er aus, steht dort nichts.";
+"Asked for by Siri or a car, shuffle and repeat now go to what was asked for instead of just the next setting." = "Verlangen Siri oder ein Auto Zufall oder Wiederholen, gilt jetzt genau das Verlangte statt einfach die nächste Einstellung.";
+"Tidier lists" = "Aufgeräumtere Listen";
+"On iPhone, rows fade out softly under the title when you add songs or edit a playlist." = "Auf dem iPhone verschwinden die Zeilen weich unter dem Titel, wenn du Songs hinzufügst oder eine Playlist bearbeitest.";
+"With very large text, long choices in the settings stay inside their card." = "Bei sehr grosser Schrift bleibt eine lange Auswahl in den Einstellungen in ihrer Karte.";
+"On the Mac, the open page always stays in sight in the sidebar of the settings." = "Auf dem Mac bleibt die offene Seite in der Seitenleiste der Einstellungen immer sichtbar.";
+"Full screen without the grey bar" = "Vollbild ohne grauen Balken";
+"On the Mac, full screen had a grey bar across the top. Pages now run up to the edge, as they do in a window." = "Auf dem Mac lag im Vollbild oben ein grauer Balken. Die Seiten reichen jetzt bis zum Rand, wie im Fenster.";
+"On iPhone, the settings look like the system’s own: plain cards on a grey page, without outlines." = "Auf dem iPhone sehen die Einstellungen aus wie die des Systems: schlichte Karten auf grauem Grund, ohne Umrisse.";
+"The big turning record is back at the top of About." = "Die grosse, drehende Schallplatte ist zurück, oben unter «Über».";
+"A softer landing" = "Eine weichere Landung";
+"On iPhone, the big player slows down gently and turns into the small one, instead of stopping short above it." = "Auf dem iPhone bremst der grosse Player sanft ab und wird zum kleinen, statt kurz darüber stehen zu bleiben.";
+"In What’s New on iPhone, All Requests is a button within reach of the thumb, and the list fades out behind it." = "Unter «Was ist neu» auf dem iPhone ist «Alle Anfragen» eine Taste in Reichweite des Daumens, und die Liste läuft dahinter weich aus.";
+"The turning record in About uses less power, and rests while you’re in another window." = "Die drehende Platte unter «Über» braucht weniger Strom und ruht, während du in einem anderen Fenster bist.";
+"On iPhone, the cover flies straight to its place in the small player. It used to drift aside and lose its corner." = "Auf dem iPhone fliegt das Cover direkt an seinen Platz im kleinen Player. Bisher driftete es zur Seite und verlor eine Ecke.";
+"Back without waiting" = "Zurück ohne Warten";
+"On iPhone, the big player closes faster, and the song’s name travels along with the cover." = "Auf dem iPhone schliesst der grosse Player schneller, und der Name des Songs reist mit dem Cover mit.";
+"On iPhone, opening a page or starting music always feels the same under your finger, wherever you press." = "Auf dem iPhone fühlt es sich immer gleich an, eine Seite zu öffnen oder Musik zu starten, egal wo du drückst.";
+"On iPhone, going back right after opening an album brings the buttons at the top back at once, and the next cover can be pressed. Until now, that took more than a second." = "Auf dem iPhone sind die Tasten oben sofort zurück, wenn du ein Album gleich nach dem Öffnen wieder verlässt, und das nächste Cover lässt sich drücken. Bisher dauerte das über eine Sekunde.";
+"Pin what you love" = "Hefte an, was du magst";
+"On the Mac, albums, artists and collections can be pinned to the sidebar: choose Pin to Sidebar in their menu. Drag them out to remove them." = "Auf dem Mac kannst du Alben, Künstler und Sammlungen in die Seitenleiste legen: Wähl in ihrem Menü «In die Seitenleiste». Zieh sie hinaus, um sie zu entfernen.";
+"Playlists in the sidebar show their picture." = "Playlists in der Seitenleiste zeigen ihr Bild.";
+"The windows for adding songs to a playlist and for editing one are redesigned on the Mac, with a wide search field." = "Die Fenster, um einer Playlist Songs hinzuzufügen oder sie zu bearbeiten, sind auf dem Mac neu gestaltet, mit einem breiten Suchfeld.";
+"On iPhone, the buttons at the top lie behind an open album. Swipe it away and they’re simply there, and the cover flies back into its place." = "Auf dem iPhone liegen die Knöpfe oben hinter einem offenen Album. Wisch es weg und sie sind einfach da, und das Cover fliegt an seinen Platz zurück.";
+"On iPhone, the big player closes in one movement, without an empty stretch below the cover." = "Auf dem iPhone schliesst sich der grosse Player in einer Bewegung, ohne leere Fläche unter dem Cover.";
+"The sort menu is there in every playlist, also with a single song in it." = "Das Sortiermenü ist in jeder Playlist da, auch mit nur einem Song.";
+"On iPhone, a swipe back from the edge of the screen always counts. Now and then the album just stayed open." = "Auf dem iPhone zählt ein Wisch zurück vom Bildschirmrand jetzt immer. Ab und zu blieb das Album einfach offen.";

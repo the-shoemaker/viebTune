@@ -8,9 +8,9 @@ enum Autoplay {
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .next: "The Artist’s Next Album"
-            case .previous: "The Artist’s Previous Album"
-            case .similar: "Similar Music"
+            case .next: say("The Artist’s Next Album")
+            case .previous: say("The Artist’s Previous Album")
+            case .similar: say("Similar Music")
             }
         }
         static var chosen: AfterAlbum { UserDefaults.standard.string(forKey: "autoplayAfterAlbum").flatMap(AfterAlbum.init) ?? .next }
@@ -19,7 +19,7 @@ enum Autoplay {
     enum Portion: String, CaseIterable, Identifiable {
         case songs, albums
         var id: String { rawValue }
-        var title: String { self == .songs ? "Single Songs" : "Entire Albums" }
+        var title: String { self == .songs ? say("Single Songs") : say("Entire Albums") }
         static var chosen: Portion { UserDefaults.standard.string(forKey: "autoplayPortion").flatMap(Portion.init) ?? .songs }
     }
 
@@ -45,6 +45,25 @@ enum Autoplay {
             if !tracks.isEmpty { return tracks }
         }
         return []
+    }
+
+    /// Like the last few songs someone chose, the newest counting most: each round takes the next match of every seed, newest first.
+    static func similar(to seeds: [Item], excluding heard: Set<String>, portion: Portion, client: any MusicClient, albums: [Item]) async -> [Item] {
+        guard let newest = seeds.last else { return [] }
+        if portion == .albums || seeds.count == 1 { return await similar(to: newest, excluding: heard, portion: portion, client: client, albums: albums) }
+        let lists = await withTaskGroup(of: (Int, [Item]).self) { group in
+            for (i, seed) in seeds.enumerated() { group.addTask { (i, await similar(to: seed, excluding: heard, portion: portion, client: client, albums: albums)) } }
+            return await group.reduce(into: [(Int, [Item])]()) { $0.append($1) }.sorted { $0.0 > $1.0 }.map(\.1)
+        }
+        var picked: [Item] = [], seen = heard.union(seeds.map(\.ratingKey)), titles = Set<String>()
+        for round in 0..<12 {
+            for list in lists where round < list.count {
+                let song = list[round]
+                guard seen.insert(song.ratingKey).inserted, titles.insert("\(song.artistName)|\(song.title)".lowercased()).inserted else { continue }
+                picked.append(song)
+            }
+        }
+        return Array(picked.prefix(12))
     }
 
     /// The server's own idea of what sounds alike, if it has one; otherwise the same genre and era from the library.

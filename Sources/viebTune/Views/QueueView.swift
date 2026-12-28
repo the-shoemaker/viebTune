@@ -7,7 +7,7 @@ private let margin: CGFloat = 22, listEnd: CGFloat = 40
 private let above: CGFloat = 26, below: CGFloat = 0
 #else
 private let margin: CGFloat = 24, listEnd: CGFloat = 118
-private let above: CGFloat = 50, below: CGFloat = 40
+private let above: CGFloat = 64, below: CGFloat = 40
 #endif
 
 /// The current song, your own picks, the rest of the album or playlist, and autoplay. Plus what you've heard.
@@ -21,7 +21,8 @@ struct QueueView: View {
                 .contentMargins(.top, above, for: .scrollContent)
                 // Songs dissolve slowly behind the buttons above and the player below.
                 #if os(iOS)
-                .mask(EdgeFadeMask(topClear: 0, topFade: 74, bottomClear: 0, bottomFade: 176))
+                // Gone under most of the switch, so its glass has little behind it; the fade starts under its lower edge and is done right below.
+                .mask(EdgeFadeMask(topClear: 36, topFade: 28, bottomClear: 0, bottomFade: 176))
                 .padding(.bottom, -below)
                 #else
                 .mask(EdgeFadeMask(topClear: 0, topFade: 48, bottomClear: 0, bottomFade: 64))
@@ -44,7 +45,7 @@ struct QueueTabs: View {
             .pickerStyle(.segmented).labelsHidden().fixedSize()
         #else
         // Exactly as high as the round button beside it.
-        SwitchTabs(options: [(false, "Queue"), (true, "History")], selection: nav.queueHistory, height: 34) { nav.queueHistory = $0 }
+        SwitchTabs(options: [(false, say("Queue")), (true, say("History"))], selection: nav.queueHistory, height: 34) { nav.queueHistory = $0 }
         #endif
     }
 }
@@ -122,7 +123,8 @@ private struct QueueList: View {
     #if os(macOS)
     static let rowHeight: CGFloat = 52, activationClicks = 2
     #else
-    static let rowHeight: CGFloat = 60, activationClicks = 1
+    static var rowHeight: CGFloat { 60 * TextScale.now }
+    static let activationClicks = 1
     #endif
 
     private enum Slot: Identifiable {
@@ -139,8 +141,8 @@ private struct QueueList: View {
         }
         var height: CGFloat {
             switch self {
-            case .title(_, _, let detail, _): detail == nil ? 40 : 50
-            case .hint: 44
+            case .title(_, _, let detail, _): (detail == nil ? 40 : 50) * TextScale.now
+            case .hint: 44 * TextScale.now
             case .row: QueueList.rowHeight
             }
         }
@@ -155,15 +157,26 @@ private struct QueueList: View {
         var pointer: CGFloat
         /// The slot (of those not being dragged) it would go in front of.
         var target: Int
+        /// How far down the list was when you picked it up.
+        let scrolled: CGFloat
     }
 
     private var player: Player { .shared }
     @State private var drag: Drag?
+    /// Put back with Escape: the rest of this drag does nothing.
+    @State private var cancelled = false
+    /// On its way back, above the others.
+    @State private var returning: UUID?
+    #if os(macOS)
+    @GestureState private var holding = false
+    #endif
     @State private var selection: Set<UUID> = []
     @State private var anchor: UUID?
     @State private var scroll = ScrollPosition(edge: .top)
     @State private var offset: CGFloat = 0
     @State private var viewport: CGFloat = 600
+    /// Kept free above the first row. The list counts from below it when it's told where to go, but not when it tells where it is.
+    @State private var inset: CGFloat = 0
     @State private var edgeScroll: Task<Void, Never>?
     @FocusState private var focused: Bool
     #if os(iOS)
@@ -197,17 +210,18 @@ private struct QueueList: View {
             all += entries.map { .row($0, source) }
         }
         #if os(macOS)
-        let hint = "Drag songs here, or use Play Next anywhere."
+        let hint = say("Drag songs here, or use Play Next anywhere.")
         #else
-        let hint = "Songs you add with Play Next or Add to Queue come here."
+        let hint = say("Songs you add with Play Next or Add to Queue come here.")
         #endif
-        add(.user, "Up Next", hint)
-        add(.past, "Played Earlier", nil)
-        add(.context, player.contextTitle.map { "From \($0)" } ?? "Then", nil)
-        do { // Always there, so nothing jumps when you repeat or switch it off.
-            all.append(.title("autoplay", "Autoplay", detail: player.continuesArtist ? "More by this artist, then similar music" : "Similar music when the queue runs out", .autoplay))
+        add(.user, say("Up Next"), hint)
+        add(.past, say("Played Earlier"), nil)
+        add(.context, player.contextTitle.map { say("From \($0)") } ?? say("Then"), nil)
+        // Only while it's on (it's switched in the menu above): the heading comes and goes with its songs.
+        if player.autoplay {
+            all.append(.title("autoplay", say("Autoplay"), detail: player.continuesArtist ? say("More by this artist, then similar music") : say("Like the songs you chose last"), .autoplay))
             let found = player.upcoming(.autoplay)
-            if found.isEmpty, player.upcoming.isEmpty, player.autoplay, player.repeatMode == .off { all.append(.hint("Looking for similar music…", nil)) }
+            if found.isEmpty, player.upcoming.isEmpty, player.repeatMode == .off { all.append(.hint(player.autoplayFoundNothing ? say("Nothing similar found in your library.") : say("Looking for similar music…"), nil)) }
             all += found.map { .row($0, .autoplay) }
         }
         return all
@@ -229,7 +243,7 @@ private struct QueueList: View {
                             .frame(height: item.slot.height)
                             .scaleEffect(lifted ? 1.025 : 1)
                             .offset(y: item.y)
-                            .zIndex(lifted ? 1 : 0)
+                            .zIndex(lifted || returning != nil && item.slot.entryID == returning ? 1 : 0)
                             // The lifted song sticks to the pointer, the others glide aside.
                             .animation(lifted ? nil : .spring(response: 0.3, dampingFraction: 0.82), value: item.y)
                             .transition(.opacity)
@@ -255,12 +269,15 @@ private struct QueueList: View {
             #else
             .focusable().focusEffectDisabled().focused($focused)
             .onDeleteCommand { remove(selection) }
+            // Let go, or taken away by the system.
+            .onChange(of: holding) { if !holding { cancelled = false; cancel() } }
             #endif
             .onChange(of: player.queue.map(\.id)) { _, ids in
                 // The song started playing while it was being dragged.
                 if let drag, !player.upcoming.contains(where: { $0.id == drag.id }) { cancel() }
                 selection.formIntersection(ids)
             }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentInsets.top } action: { _, top in inset = top }
             .onDisappear { cancel() }
         }
     }
@@ -280,7 +297,7 @@ private struct QueueList: View {
                 continue
             }
             if let drag, k == drag.target { y += Self.rowHeight }
-            if window.contains(y) || window.contains(y + slot.height) { items.append(Placed(slot: slot, y: y)) }
+            if window.contains(y) || window.contains(y + slot.height) || returning != nil && slot.entryID == returning { items.append(Placed(slot: slot, y: y)) }
             y += slot.height
             k += 1
         }
@@ -323,6 +340,7 @@ private struct QueueList: View {
     #if os(macOS)
     private func dragGesture(_ entry: Player.Entry) -> some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .named("queue"))
+            .updating($holding) { _, holding, _ in holding = true }
             .onChanged { follow(entry, from: $0.startLocation.y, to: $0.location.y) }
             .onEnded { _ in if drag?.id == entry.id { finish() } }
     }
@@ -334,6 +352,7 @@ private struct QueueList: View {
     #endif
 
     private func follow(_ entry: Player.Entry, from start: CGFloat, to y: CGFloat) {
+        guard !cancelled else { return }
         if drag == nil { begin(entry, at: start) }
         guard drag?.id == entry.id else { return }
         drag?.pointer = y
@@ -348,14 +367,17 @@ private struct QueueList: View {
         let y = slots[..<i].reduce(0) { $0 + $1.height }
         let pointer = pointer ?? y - offset + Self.rowHeight / 2
         withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
-            drag = Drag(id: entry.id, grab: offset + pointer - y, pointer: pointer, target: i)
+            drag = Drag(id: entry.id, grab: offset + pointer - y, pointer: pointer, target: i, scrolled: offset)
             selection = []
         }
+        returning = nil
+        DragCancel.shared.began(putBack)
         Haptics.lift()
     }
 
     private func finish() {
         guard let drag else { return }
+        DragCancel.shared.ended()
         edgeScroll?.cancel(); edgeScroll = nil
         let before = slots.filter { $0.entryID != drag.id }.prefix(drag.target)
         // The section it landed in, and how many of that section's songs come before it.
@@ -376,7 +398,23 @@ private struct QueueList: View {
 
     private func cancel() {
         edgeScroll?.cancel(); edgeScroll = nil
-        if drag != nil { withAnimation(.smooth(duration: 0.25)) { drag = nil } }
+        guard drag != nil else { return }
+        DragCancel.shared.ended()
+        withAnimation(.smooth(duration: 0.25)) { drag = nil }
+    }
+
+    private func putBack() {
+        guard let drag else { return }
+        cancelled = true
+        edgeScroll?.cancel(); edgeScroll = nil
+        returning = drag.id
+        let home = slots.prefix { $0.entryID != drag.id }.reduce(0) { $0 + $1.height }
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+            self.drag = nil
+            // Its place may be out of sight by now.
+            if home < offset + inset || home + Self.rowHeight > offset + viewport - below { scroll.scrollTo(y: drag.scrolled + inset) }
+        } completion: { if returning == drag.id { returning = nil } }
+        Haptics.tick()
     }
 
     /// Holding a song near the top or bottom scrolls, faster the closer it gets.
@@ -389,12 +427,12 @@ private struct QueueList: View {
                 let top = zone + above, bottom = viewport - zone - below
                 let speed = drag.pointer < top ? drag.pointer - top : drag.pointer > bottom ? drag.pointer - bottom : 0
                 if speed != 0 {
-                    let end = max(-above, slots.reduce(0) { $0 + $1.height } + listEnd - viewport)
-                    let new = min(max(offset + min(max(speed, -70), 70) * 0.16, -above), end)
+                    let end = max(-inset, slots.reduce(0) { $0 + $1.height } + listEnd - viewport)
+                    let new = min(max(offset + min(max(speed, -70), 70) * 0.16, -inset), end)
                     // The list didn't follow: it's at its end. Asking again would make it tremble.
                     if speed.sign != way.sign || abs(offset - from) > 0.5 { misses = 0 } else { misses += 1 }
                     from = offset; way = speed
-                    if abs(new - offset) > 0.5, misses < 8 { scroll.scrollTo(y: new) }
+                    if abs(new - offset) > 0.5, misses < 8 { scroll.scrollTo(y: new + inset) }
                 } else { misses = 0 }
                 try? await Task.sleep(for: .milliseconds(16))
             }
@@ -409,7 +447,7 @@ private struct QueueList: View {
         switch slot {
         case .title(_, let text, let detail, let source): title(text, detail: detail, source: source)
         case .hint(let text, _):
-            Text(text).font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, margin)
+            Text(text).font(.scaled(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, margin)
         case .row(_, nil): EmptyView()
         case .row(let entry, _?):
             let lifted = drag?.id == entry.id
@@ -424,9 +462,10 @@ private struct QueueList: View {
                 #else
                 QueueRow(entry: entry, tap: { if !touch.isBusy, drag == nil { Haptics.tap(); player.jump(to: entry) } }, press: AnyView(menu(entry)), handle: hold(entry))
                     .background { if lifted { lift } }
-                    .modifier(SwipePills(queueing: SwipeChoice(title: "Move to Front", symbol: "text.line.first.and.arrowtriangle.forward", color: .indigo) { withAnimation(.smooth(duration: 0.3)) { player.promote([entry.id], first: true) } },
-                                         download: SwipeChoice(title: "Remove from Queue", symbol: "trash", color: .red) { remove([entry.id]) },
-                                         isAllowed: { !touch.isBusy && drag == nil }))
+                    .modifier(SwipePills(queueing: SwipeChoice(title: say("Move to Front"), symbol: "text.line.first.and.arrowtriangle.forward", color: .indigo) { withAnimation(.smooth(duration: 0.3)) { player.promote([entry.id], first: true) } },
+                                         trailing: SwipeChoice(title: say("Remove from Queue"), symbol: "minus.circle", color: .red) { remove([entry.id]) },
+                                         // Kept off the screen's edge, as in History and every other list.
+                                         margin: margin, isAllowed: { !touch.isBusy && drag == nil }))
                 #endif
             }
             #if os(macOS)
@@ -483,16 +522,14 @@ private struct QueueList: View {
     private func title(_ text: String, detail: String?, source: Player.Source?) -> some View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(text).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                if let detail { Text(detail).font(.system(size: 10.5)).foregroundStyle(.secondary) }
+                Text(text).font(.scaled(size: 13, weight: .semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
+                if let detail { Text(detail).font(.scaled(size: 10.5)).foregroundStyle(.secondary) }
             }
             Spacer()
-            if source == .autoplay {
-                Switch("Autoplay", isOn: Binding(get: { player.autoplay }, set: { on in Haptics.tap(); withAnimation(.smooth(duration: 0.28)) { player.autoplay = on } }))
-                    .toggleStyle(.switch).labelsHidden().controlSize(.mini).help("Continue with similar music when the queue runs out")
-            } else if let source, !player.upcoming(source).isEmpty {
-                Button("Clear") { Haptics.drop(); withAnimation(.smooth(duration: 0.28)) { player.clear(source) } }
-                    .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(.secondary)
+            if let source, source != .autoplay, !player.upcoming(source).isEmpty {
+                Button { Haptics.drop(); withAnimation(.smooth(duration: 0.28)) { player.clear(source) } } label: { Text("Clear").padding(12).contentShape(Rectangle()).padding(-12) }
+                    .buttonStyle(.plain).font(.scaled(size: 12)).foregroundStyle(.secondary)
+                    .accessibilityLabel("Clear \(text)")
             }
         }
         .padding(.horizontal, margin).padding(.bottom, 6)
@@ -545,7 +582,7 @@ private struct QueueRow: View {
                 .overlay {
                     if hovering, let play {
                         Button { Haptics.tap(); play() } label: {
-                            Image(systemName: "play.fill").font(.system(size: 13)).foregroundStyle(.white).frame(width: 40, height: 40)
+                            Image(systemName: "play.fill").font(.scaled(size: 13)).foregroundStyle(.white).frame(width: 40, height: 40)
                                 .background(.black.opacity(0.5), in: .rect(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain).help("Play").accessibilityLabel("Play").transition(.opacity)
@@ -553,8 +590,8 @@ private struct QueueRow: View {
                 }
                 .animation(.easeOut(duration: 0.14), value: hovering)
             VStack(alignment: .leading, spacing: 1) {
-                Text(entry.track.title).font(.system(size: rowFont, weight: isCurrent ? .semibold : .medium))
-                Text(entry.track.artistName).font(.system(size: rowFont - 1.5)).foregroundStyle(.secondary)
+                Text(entry.track.title).font(.scaled(size: rowFont, weight: isCurrent ? .semibold : .medium))
+                Text(entry.track.artistName).font(.scaled(size: rowFont - 1.5)).foregroundStyle(.secondary)
             }
             .lineLimit(1)
             Spacer(minLength: 0)
@@ -562,7 +599,7 @@ private struct QueueRow: View {
             ZStack(alignment: .trailing) {
                 HStack(spacing: 6) {
                     if isReady { DownloadIcon(filled: true).frame(width: 11, height: 11).foregroundStyle(.tertiary).help("Downloaded").accessibilityLabel("Downloaded") }
-                    if !isTouch { Text(entry.track.seconds.clock).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary) }
+                    if !isTouch { Text(entry.track.seconds.clock).font(.scaled(size: 11).monospacedDigit()).foregroundStyle(.secondary) }
                 }
                 .padding(.trailing, isTouch && menu != nil ? 38 : 0)
                 .opacity(showsButtons ? 0 : 1)
@@ -571,7 +608,7 @@ private struct QueueRow: View {
                     HStack(spacing: 2) {
                         if let remove {
                             Button("Remove", systemImage: "xmark", action: remove).labelStyle(.iconOnly).buttonStyle(.plain)
-                                .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).frame(width: 26, height: 26).contentShape(Rectangle()).help("Remove from the queue")
+                                .font(.scaled(size: 11, weight: .semibold)).foregroundStyle(.secondary).frame(width: 26, height: 26).contentShape(Rectangle()).help("Remove from the queue")
                         }
                         if let menu {
                             Menu { menu } label: { Image(systemName: "ellipsis").frame(width: isTouch ? 34 : 26, height: 34).contentShape(Rectangle()) }

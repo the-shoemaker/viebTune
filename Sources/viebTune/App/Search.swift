@@ -22,9 +22,16 @@ struct NameIndex: Sendable {
             words.append(Word(letters: Array(word.unicodeScalars), sound: Self.sound(word)))
             return n
         }
+        var wordsOf: [String: [String]] = [:]
+        func wordsIn(_ text: String) -> [String] {
+            if let done = wordsOf[text] { return done }
+            let made = Self.words(text)
+            wordsOf[text] = made
+            return made
+        }
         func parts(_ text: String) -> [Int32] {
             if let done = split[text] { return done }
-            let names = Self.words(text)
+            let names = wordsIn(text)
             var all = names.map(number)
             // "AC/DC" is also found as "acdc", "Day Light" as "daylight".
             if names.count > 1, names.count < 5 { all += zip(names, names.dropFirst()).map { number($0 + $1) } }
@@ -37,7 +44,7 @@ struct NameIndex: Sendable {
             var bonus: Float = switch item.kind { case .artist: 0.12; case .album: 0.05; case .playlist, .collection: 0.04; default: 0 }
             bonus += min(0.05 * log10(1 + Float(item.plays ?? 0)), 0.12) + (item.stars >= 4 ? 0.03 : 0)
             entries.append(Entry(item: item, title: parts(item.title), artist: item.artistName.isEmpty ? [] : parts(item.artistName), album: isSong ? parts(item.albumName) : [],
-                                 whole: Self.words(item.title).joined(separator: " "), bonus: bonus))
+                                 whole: wordsIn(item.title).joined(separator: " "), bonus: bonus))
         }
     }
 
@@ -128,6 +135,39 @@ struct NameIndex: Sendable {
     }
 
     static func words(_ text: String) -> [String] {
+        // Plain letters, digits and signs: the same, in a fraction of the time. Most names are.
+        if let fast = asciiWords(text) { return fast }
+        return foldedWords(text)
+    }
+
+    /// `words` for text of plain ASCII, without the round trip through Foundation. Nil for anything else.
+    private static func asciiWords(_ text: String) -> [String]? {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(text.utf8.count + 8)
+        for b in text.utf8 {
+            switch b {
+            case 0x80...: return nil
+            case UInt8(ascii: "A")...UInt8(ascii: "Z"): bytes.append(b + 32)
+            case UInt8(ascii: "&"): bytes.append(contentsOf: Array(" and ".utf8))
+            case UInt8(ascii: "$"): bytes.append(UInt8(ascii: "s"))
+            case UInt8(ascii: "'"), UInt8(ascii: "."), UInt8(ascii: "`"): break
+            default: bytes.append(b)
+            }
+        }
+        var parts: [String] = [], start = -1
+        for (i, b) in bytes.enumerated() {
+            let kept = (b >= UInt8(ascii: "a") && b <= UInt8(ascii: "z")) || (b >= UInt8(ascii: "0") && b <= UInt8(ascii: "9"))
+            if kept { if start < 0 { start = i } } else if start >= 0 { parts.append(String(decoding: bytes[start..<i], as: UTF8.self)); start = -1 }
+        }
+        if start >= 0 { parts.append(String(decoding: bytes[start...], as: UTF8.self)) }
+        guard parts.isEmpty else { return parts }
+        // Only signs: kept as they are, as the slow way does. Leaves the odd cases (control characters) to it.
+        guard bytes.allSatisfy({ $0 >= 0x20 && $0 < 0x7F }) else { return nil }
+        let rest = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? [] : [rest]
+    }
+
+    static func foldedWords(_ text: String) -> [String] {
         var t = text.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil).replacingOccurrences(of: "&", with: " and ").replacingOccurrences(of: "$", with: "s")
         t.removeAll { "'’‘`´.".contains($0) }
         let parts = t.split { !$0.isLetter && !$0.isNumber }.map(String.init)
@@ -135,10 +175,33 @@ struct NameIndex: Sendable {
         return parts.isEmpty ? [t.trimmingCharacters(in: .whitespaces)].filter { !$0.isEmpty } : parts
     }
 
+    static func soundForTiming(_ word: String) -> String { sound(word) }
+
+    private static let soundRules: [(String, String)] = [("ph", "f"), ("sch", "s"), ("sh", "s"), ("ck", "k"), ("qu", "kw"), ("wh", "w"), ("x", "ks"), ("c", "k"), ("z", "s"), ("y", "i"), ("v", "f"), ("ee", "i"), ("ea", "i"), ("oo", "u"), ("ou", "u")]
+    private static let soundRuleBytes: [([UInt8], [UInt8])] = soundRules.map { (Array($0.0.utf8), Array($0.1.utf8)) }
+
     /// Roughly how it sounds: "fisics" and "physics", "kween" and "queen".
     private static func sound(_ word: String) -> String {
+        guard word.utf8.allSatisfy({ $0 < 0x80 }) else { return foldedSound(word) }
+        // The same rules on plain bytes, one after the other, each from left to right as replacingOccurrences does.
+        var t = Array(word.utf8)
+        for (a, b) in soundRuleBytes where t.count >= a.count {
+            var out: [UInt8] = [], i = 0
+            out.reserveCapacity(t.count + 4)
+            while i < t.count {
+                if i + a.count <= t.count, t[i] == a[0], a.count == 1 || t[i + 1] == a[1], a.count < 3 || t[i + 2] == a[2] { out += b; i += a.count } else { out.append(t[i]); i += 1 }
+            }
+            t = out
+        }
+        var out: [UInt8] = []
+        for c in t where c != out.last && !(c == UInt8(ascii: "h") && !out.isEmpty) { out.append(c) }
+        if out.count > 3, out.last == UInt8(ascii: "e") { out.removeLast() }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    static func foldedSound(_ word: String) -> String {
         var t = word
-        for (a, b) in [("ph", "f"), ("sch", "s"), ("sh", "s"), ("ck", "k"), ("qu", "kw"), ("wh", "w"), ("x", "ks"), ("c", "k"), ("z", "s"), ("y", "i"), ("v", "f"), ("ee", "i"), ("ea", "i"), ("oo", "u"), ("ou", "u")] { t = t.replacingOccurrences(of: a, with: b) }
+        for (a, b) in soundRules { t = t.replacingOccurrences(of: a, with: b) }
         var out = ""
         for c in t where c != out.last && !(c == "h" && !out.isEmpty) { out.append(c) }
         if out.count > 3, out.last == "e" { out.removeLast() }
@@ -165,12 +228,30 @@ final class SongIndex {
 
     /// Artists, albums, playlists and collections.
     func lists() -> NameIndex {
-        let store = LibraryStore.shared
-        let now = [store.artists, store.albums, store.playlists, store.collections].map { $0 ?? [] }
+        let now = Self.listsNow
         if let covers, covers.items == now { return covers.index }
         let made = NameIndex(now.flatMap { $0 })
         covers = (now, made)
         return made
+    }
+
+    private static var listsNow: [[Item]] {
+        let store = LibraryStore.shared
+        return [store.artists, store.albums, store.playlists, store.collections].map { $0 ?? [] }
+    }
+
+    @ObservationIgnored private var warming: Task<Void, Never>?
+    /// Builds what `lists()` needs in the background whenever the library changes, so the first search doesn't wait for it.
+    func warmLists() {
+        let now = Self.listsNow
+        guard now.contains(where: { !$0.isEmpty }), covers?.items != now else { return }
+        warming?.cancel()
+        warming = Task {
+            let made = await Task.detached(priority: .utility) { NameIndex(now.flatMap { $0 }) }.value
+            // Still the same lists, and nobody built it in the meantime.
+            guard !Task.isCancelled, Self.listsNow == now, covers?.items != now else { return }
+            covers = (now, made)
+        }
     }
 
     /// `key` stands for the libraries that are on, and what's new in them.
@@ -193,6 +274,35 @@ final class SongIndex {
             }.value
             use(made, key: key, at: Date())
         }
+    }
+
+    /// For the development checks: how long a kept file takes to come back, step by step, and in other formats.
+    nonisolated static func timeLoading(_ url: URL) -> String {
+        func ms(_ start: ContinuousClock.Instant) -> String { let d = ContinuousClock.now - start; return String(format: "%6.0f ms", Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15) }
+        var out: [String] = []
+        var t = ContinuousClock.now
+        guard let data = try? Data(contentsOf: url) else { return "no file" }
+        out.append("read \(data.count / 1024) KB      \(ms(t))")
+        t = .now
+        guard let kept = try? JSONDecoder().decode(Kept.self, from: data) else { return "can't decode" }
+        out.append("JSON decode \(kept.songs.count) songs \(ms(t))")
+        t = .now
+        let index = NameIndex(kept.songs)
+        out.append("search index         \(ms(t))  (\(index.count))")
+        // The quick ways have to give exactly what the slow ones do.
+        var texts = Set<String>()
+        for song in kept.songs { texts.insert(song.title); texts.insert(song.artistName); texts.insert(song.albumName) }
+        var words = Set<String>(), differ: [String] = []
+        for text in texts {
+            let quick = NameIndex.words(text), slow = NameIndex.foldedWords(text)
+            if quick != slow, differ.count < 5 { differ.append("words “\(text)”: \(quick) vs \(slow)") }
+            words.formUnion(slow)
+        }
+        var soundsDiffer = 0
+        for w in words where NameIndex.soundForTiming(w) != NameIndex.foldedSound(w) { soundsDiffer += 1; if differ.count < 8 { differ.append("sound “\(w)”: \(NameIndex.soundForTiming(w)) vs \(NameIndex.foldedSound(w))") } }
+        out.append("checked \(texts.count) names and \(words.count) words: \(differ.isEmpty ? "all the same" : "\(differ.count)+ differ, sounds \(soundsDiffer)")")
+        out += differ
+        return out.joined(separator: "\n")
     }
 
     private func use(_ new: NameIndex, key: String, at: Date) { index = new; self.key = key; loadedAt = at; revision += 1 }

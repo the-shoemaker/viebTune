@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct EqualizerSettings: View {
+struct EqualizerPage: View {
     @Bindable private var eq = Equalizer.shared
     @State private var naming = false
     @State private var name = ""
@@ -9,12 +9,12 @@ struct EqualizerSettings: View {
 
     private func choose(_ preset: Equalizer.Preset) { Haptics.tick(); withAnimation(.smooth(duration: 0.4)) { eq.use(preset) } }
     private func list(_ presets: [Equalizer.Preset]) -> some View {
-        ForEach(presets) { preset in Toggle(preset.name, isOn: Binding(get: { eq.current == preset }, set: { _ in choose(preset) })) }
+        ForEach(presets) { preset in Toggle(preset.title, isOn: Binding(get: { eq.current == preset }, set: { _ in choose(preset) })) }
     }
 
-    private var title: String { eq.current?.name ?? "Your Own" }
+    private var title: String { eq.current?.title ?? say("Your Own") }
     private func ask(_ preset: Equalizer.Preset) {
-        asked = Question(title: "Delete “\(preset.name)”?", message: "The sound stays as it is until you choose another preset.", verb: "Delete") { Haptics.drop(); withAnimation(.smooth(duration: 0.3)) { eq.delete(preset) } }
+        asked = Question(title: say("Delete “\(preset.name)”?"), message: say("The sound stays as it is until you choose another preset."), verb: say("Delete")) { Haptics.drop(); withAnimation(.smooth(duration: 0.3)) { eq.delete(preset) } }
     }
     private func save() { renamed = nil; name = ""; naming = true }
     private func rename(_ preset: Equalizer.Preset) { renamed = preset; name = preset.name; naming = true }
@@ -56,37 +56,38 @@ struct EqualizerSettings: View {
     }
 
     var body: some View {
-        Section {
-            Switch("Equalizer", isOn: $eq.isOn.animation(.smooth(duration: 0.3)))
-            LabeledContent("Preset") { selector }
-            if eq.current == nil {
-                HStack(spacing: 16) {
-                    Button("Save as Preset…", action: save)
-                    if let preset = eq.changed { Button("Update “\(preset.name)”") { update(preset) }.lineLimit(1) }
-                    Spacer(minLength: 0)
+        PartPage("Equalizer") {
+            PartCard {
+                Switch("Equalizer", isOn: $eq.isOn.animation(.smooth(duration: 0.3))).spot("Equalizer")
+                LabeledContent("Preset") { selector }.spot("Preset")
+                if eq.current == nil {
+                    HStack(spacing: 16) {
+                        Button("Save as Preset…", action: save)
+                        if let preset = eq.changed { Button("Update “\(preset.name)”") { update(preset) }.lineLimit(1) }
+                        Spacer(minLength: 0)
+                    }
+                    #if os(iOS)
+                    .buttonStyle(.borderless)
+                    #endif
+                    .spot("Save as Preset…")
                 }
-                #if os(iOS)
-                .buttonStyle(.borderless)
-                #endif
             }
-        }
-        Section {
-            EqualizerCurve().padding(.vertical, 8)
-        } footer: {
-            HStack(alignment: .firstTextBaseline) {
-                Text(Platform.name == "iOS" ? "Drag the dots. Tap one twice to reset it." : "Drag the dots. Double-click one to reset it.")
-                Spacer()
-                Button("Reset All") { choose(Equalizer.flat) }.buttonStyle(.plain).disabled(eq.current == Equalizer.flat)
+            VStack(alignment: .leading, spacing: 8) {
+                PartCard { EqualizerCurve().padding(.vertical, 8) }
+                HStack(alignment: .firstTextBaseline) {
+                    Text(Platform.isTouch ? "Drag the dots. Tap one twice to reset it." : "Drag the dots. Double-click one to reset it.").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Reset All") { choose(Equalizer.flat) }.buttonStyle(.plain).disabled(eq.current == Equalizer.flat).padding(6).contentShape(Rectangle()).spot("Reset All").padding(-6)
+                }
+                .font(.partSmall).padding(.horizontal, PartStyle.inset)
             }
+            if !eq.own.isEmpty { PartCard("Saved Presets") { ForEach(eq.own) { saved($0).spot("preset/" + $0.id) } } }
         }
         .asks($asked)
         .alert(renamed == nil ? "Save Preset" : "Rename Preset", isPresented: $naming) {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
             Button(renamed == nil ? "Save" : "Rename") { withAnimation(.smooth(duration: 0.3)) { if let renamed { eq.rename(renamed, to: name) } else { eq.save(as: name) } } }
-        }
-        if !eq.own.isEmpty {
-            Section("Saved Presets") { ForEach(eq.own) { saved($0) } }
         }
     }
 

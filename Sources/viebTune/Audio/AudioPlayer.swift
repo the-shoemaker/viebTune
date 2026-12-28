@@ -49,13 +49,14 @@ final class AudioPlayer: @unchecked Sendable {
         case connectionLost(UUID)        // gave up waiting; `resume` tries again from the same spot
         case unplayable(UUID)            // neither the file nor the server's conversion can be decoded
         case refused(UUID)               // the server won't hand out the file
+        case silenced                    // the device won't let us play, during a call for example
     }
 
     /// Called on the main queue.
     var onEvent: ((Event) -> Void)?
 
     static let rate = 48_000
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private let ring: OpaquePointer
     private var node: AVAudioSourceNode!
     private let queue = DispatchQueue(label: "audio.decode", qos: .userInitiated)
@@ -89,9 +90,57 @@ final class AudioPlayer: @unchecked Sendable {
 
     init() {
         ring = vo_ring_create(Int32(Self.rate * 12), Int32(Self.rate))
-        let format = AVAudioFormat(standardFormatWithSampleRate: Double(Self.rate), channels: 2)!
+        assemble()
+        // The first touch of the output wakes up the Mac's sound system, which takes up to a fifth of a second.
+        // Off the main thread, so the window isn't kept waiting; anything that needs the engine waits for this instead.
+        wire()
+        // Headphones plugged in, output device changed: the engine stops itself, so bring it back.
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
+            guard let self, note.object as? AVAudioEngine === self.engine else { return }
+            self.wired.wait()
+            for node in [self.node, self.equalizer, self.limiter] as [AVAudioNode] { self.engine.disconnectNodeOutput(node) }
+            self.connect()
+            if self.lock.withLock({ self.wantsToPlay }) { self.startEngine() }
+        }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now(), repeating: 0.1, leeway: .milliseconds(30))
+        timer.setEventHandler { [weak self] in self?.tick() }
+        monitor = timer
+    }
+
+    /// The system threw its sound services away, and everything made with them is of no use any more. What's been decoded still is.
+    func rebuild() {
+        wired.wait()
+        let gains = wantedGains
+        gliding?.invalidate(); gliding = nil
+        lock.withLock { isWired = false }
+        engine = AVAudioEngine()
+        equalizer = AVAudioUnitEQ(numberOfBands: 10)
+        limiter = Self.makeLimiter()
+        assemble()
+        wire()
+        equalize(gains)
+    }
+
+    private func wire() {
+        wired.enter()
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            connect()
+            lock.withLock { isWired = true; engine.mainMixerNode.outputVolume = level * level }
+            wired.leave()
+        }
+    }
+
+    private static let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2)!
+    private func connect() {
+        engine.connect(node, to: equalizer, format: Self.format)
+        engine.connect(equalizer, to: limiter, format: Self.format)
+        engine.connect(limiter, to: engine.mainMixerNode, format: Self.format)
+    }
+
+    private func assemble() {
         let ring = self.ring
-        node = AVAudioSourceNode(format: format) { _, _, frames, list in
+        node = AVAudioSourceNode(format: Self.format) { _, _, frames, list in
             let buffers = UnsafeMutableAudioBufferListPointer(list)
             vo_ring_render(ring, buffers[0].mData!.assumingMemoryBound(to: Float.self),
                            buffers[1].mData!.assumingMemoryBound(to: Float.self), Int32(frames))
@@ -102,23 +151,6 @@ final class AudioPlayer: @unchecked Sendable {
         equalizer.bands.first?.filterType = .lowShelf; equalizer.bands.first?.frequency = 44
         equalizer.bands.last?.filterType = .highShelf; equalizer.bands.last?.frequency = 11_000
         engine.attach(equalizer); engine.attach(limiter)
-        let connect = { [engine, node, equalizer, limiter] in
-            engine.connect(node!, to: equalizer, format: format)
-            engine.connect(equalizer, to: limiter, format: format)
-            engine.connect(limiter, to: engine.mainMixerNode, format: format)
-        }
-        connect()
-        // Headphones plugged in, output device changed: the engine stops itself, so bring it back.
-        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            for node in [self.node, self.equalizer, self.limiter] as [AVAudioNode] { self.engine.disconnectNodeOutput(node) }
-            connect()
-            if self.lock.withLock({ self.wantsToPlay }) { self.startEngine() }
-        }
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now(), repeating: 0.1, leeway: .milliseconds(30))
-        timer.setEventHandler { [weak self] in self?.tick() }
-        monitor = timer
     }
 
     private var monitoring = false
@@ -130,9 +162,10 @@ final class AudioPlayer: @unchecked Sendable {
 
     // MARK: Equalizer
 
-    private let equalizer = AVAudioUnitEQ(numberOfBands: 10)
+    private var equalizer = AVAudioUnitEQ(numberOfBands: 10)
     /// Catches what a boost would push over the top. Leaves everything below that alone.
-    private let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter, componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
+    private var limiter = makeLimiter()
+    private static func makeLimiter() -> AVAudioUnitEffect { AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter, componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)) }
     private var wantedGains = [Float](repeating: 0, count: 10)
     private var gliding: Timer?
 
@@ -159,15 +192,24 @@ final class AudioPlayer: @unchecked Sendable {
     }
     /// For the development checks: what comes out, before the volume.
     func recordOutput(_ use: @escaping (UnsafePointer<Float>, Int) -> Void) {
+        wired.wait()
         limiter.installTap(onBus: 0, bufferSize: 4096, format: nil) { buffer, _ in if let p = buffer.floatChannelData { use(p[0], Int(buffer.frameLength)) } }
     }
 
     // MARK: Controls (main thread)
 
-    var volume: Float = 1 { didSet { engine.mainMixerNode.outputVolume = volume * volume } }
+    /// Set before the engine is wired, it's applied as soon as it is.
+    var volume: Float {
+        get { lock.withLock { level } }
+        set { lock.withLock { level = newValue; if isWired { engine.mainMixerNode.outputVolume = newValue * newValue } } }
+    }
+    private var level: Float = 1
+    private var isWired = false
+    private let wired = DispatchGroup()
 
     /// Starts `item`. Also used for seeking: what's already downloaded is kept.
     func load(_ item: AudioItem, at position: Double = 0, play: Bool, next upcoming: AudioItem? = nil) {
+        wired.wait()
         let (run, old, kept): (Int, [StreamSource], StreamSource?) = lock.withLock {
             generation += 1
             blending = nil
@@ -188,6 +230,7 @@ final class AudioPlayer: @unchecked Sendable {
         // Unblock a decoder that is waiting for data.
         old.forEach { $0.cancel() }
         kept?.interrupt()
+        wake.signal()
         vo_ring_flush(ring)
         if !engine.isRunning { vo_ring_settle(ring) }
         vo_ring_set_playing(ring, play)
@@ -208,6 +251,7 @@ final class AudioPlayer: @unchecked Sendable {
         }
         guard run > 0 else { return false }
         source?.interrupt()
+        wake.signal()
         queue.async { [weak self] in self?.run(item, from: 0, generation: run, swapping: true) }
         return true
     }
@@ -342,6 +386,7 @@ final class AudioPlayer: @unchecked Sendable {
         if let (current, play) = redo {
             load(current, at: position, play: play, next: item)
         } else if let item {
+            wake.signal()
             prefetch(item)
         }
     }
@@ -357,6 +402,7 @@ final class AudioPlayer: @unchecked Sendable {
             return
         }
         startEngine()
+        wake.signal()
         vo_ring_set_playing(ring, true)
         setMonitoring(true)
     }
@@ -372,6 +418,7 @@ final class AudioPlayer: @unchecked Sendable {
         idle?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.lock.withLock({ self.wantsToPlay }) else { return }
+            self.wired.wait()
             self.engine.pause()
             self.setMonitoring(false)
         }
@@ -387,6 +434,7 @@ final class AudioPlayer: @unchecked Sendable {
             return Array(sources.values)
         }
         old.forEach { $0.cancel() }
+        wake.signal()
         vo_ring_set_playing(ring, false)
         vo_ring_flush(ring)
         release()
@@ -412,13 +460,20 @@ final class AudioPlayer: @unchecked Sendable {
 
     private func startEngine() {
         idle?.cancel()
+        wired.wait()
         guard !engine.isRunning else { return }
-        #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
-        try? AVAudioSession.sharedInstance().setActive(true)
-        #endif
-        engine.prepare()
-        do { try engine.start() } catch { NSLog("Audio engine: \(error)") }
+        do {
+            #if os(iOS)
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
+            try AVAudioSession.sharedInstance().setActive(true)
+            #endif
+            engine.prepare()
+            try engine.start()
+        } catch {
+            NSLog("Audio engine: \(error)")
+            // Not from in here: whoever asked for it is still busy saying that it plays.
+            DispatchQueue.main.async { [weak self] in if let self, self.lock.withLock({ self.wantsToPlay }), !self.engine.isRunning { self.onEvent?(.silenced) } }
+        }
     }
 
     private func currentSegment() -> Segment? {
@@ -485,6 +540,10 @@ final class AudioPlayer: @unchecked Sendable {
         }
     }
 
+    /// A rest for the decoder. While the music is paused nothing changes until someone says so.
+    private func rest() { _ = wake.wait(timeout: .now() + (lock.withLock { wantsToPlay } ? 0.04 : 2)) }
+    private let wake = DispatchSemaphore(value: 0)
+
     private func current(_ run: Int) -> Bool { lock.withLock { generation == run } }
 
     private func open(_ item: AudioItem, at position: Double = 0, needed: Double = 0, run: Int) throws -> (any SongDecoder, AudioDetails) {
@@ -534,7 +593,7 @@ final class AudioPlayer: @unchecked Sendable {
         while done < frames {
             let n = min(frames - done, 4096)
             while vo_ring_space(ring) < n {
-                usleep(40_000)
+                rest()
                 guard current(run) else { throw Superseded() }
             }
             // Same lock as `load`, so nothing old slips in behind its flush.
@@ -662,7 +721,7 @@ final class AudioPlayer: @unchecked Sendable {
                 }
                 if let upcoming { item = upcoming; offset = 0; break }
                 if ended { return }
-                usleep(50_000)
+                rest()
             }
             trim(keeping: item)
         }
@@ -708,7 +767,7 @@ final class AudioPlayer: @unchecked Sendable {
                 let n = min(chunk, tail.count)
                 try emit(tail[0..<n], run: run)
                 tail.removeFirst(n)
-            } else { usleep(50_000) }
+            } else { rest() }
         }
         try emit(tail, run: run)
         return nil
@@ -725,7 +784,7 @@ final class AudioPlayer: @unchecked Sendable {
     }
 
     private func waitUntilPlayed(_ run: Int) {
-        while current(run), vo_ring_played(ring) < vo_ring_written(ring) { usleep(50_000) }
+        while current(run), vo_ring_played(ring) < vo_ring_written(ring) { rest() }
     }
 
     private func report(_ error: Error, item: AudioItem, at position: Double, run: Int) {

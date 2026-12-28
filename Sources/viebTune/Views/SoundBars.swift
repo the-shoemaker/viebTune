@@ -93,6 +93,24 @@ final class BarsView: PlatformView {
         let root = layer
         #endif
         for bar in bars { bar.cornerCurve = .continuous; root.addSublayer(bar) }
+        // Nobody watches them on a locked phone or in a covered window.
+        #if os(macOS)
+        let changes = [NSWindow.didChangeOcclusionStateNotification]
+        #else
+        let changes = [UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification]
+        #endif
+        for name in changes { NotificationCenter.default.addObserver(self, selector: #selector(sightChanged), name: name, object: nil) }
+    }
+
+    private var isSeen = true
+    @objc private func sightChanged(_ note: Notification) {
+        #if os(macOS)
+        guard let window, note.object as? NSWindow === window else { return }
+        let seen = window.occlusionState.contains(.visible)
+        #else
+        let seen = note.name == UIApplication.willEnterForegroundNotification
+        #endif
+        if seen != isSeen { isSeen = seen; run() }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -119,7 +137,7 @@ final class BarsView: PlatformView {
 
     private func run() {
         timer?.invalidate(); timer = nil
-        guard playing, window != nil else {
+        guard playing, isSeen, window != nil else {
             // From wherever they are right now straight down, quick and soft.
             shown = .init(repeating: 0, count: Self.count)
             CATransaction.begin()

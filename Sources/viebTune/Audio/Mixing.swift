@@ -5,12 +5,12 @@ import Foundation
 enum Transition: String, CaseIterable, Identifiable, Sendable {
     case off, crossfade, auto
     var id: Self { self }
-    var title: String { switch self { case .off: "Gapless"; case .crossfade: "Crossfade"; case .auto: "AutoMix" } }
+    var title: String { switch self { case .off: say("Gapless"); case .crossfade: say("Crossfade"); case .auto: say("AutoMix") } }
     var explanation: String {
         switch self {
         case .off: ""
-        case .crossfade: "Each song fades into the next. Albums stay gapless."
-        case .auto: "Blends songs on the beat, like a DJ, and skips fade-outs. Albums stay gapless."
+        case .crossfade: say("Each song fades into the next. Albums stay gapless.")
+        case .auto: say("Blends songs on the beat, like a DJ, and skips fade-outs. Albums stay gapless.")
         }
     }
     var symbol: String { switch self { case .off: "arrow.right.to.line"; case .crossfade: "point.topleft.down.to.point.bottomright.curvepath"; case .auto: "dial.medium" } }

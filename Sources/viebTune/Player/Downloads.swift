@@ -3,12 +3,13 @@ import Observation
 
 /// Music kept on this device for listening without a connection.
 ///
-/// The system does the transferring, so it goes on while the app is in the background or closed.
+/// On iPhone the system does the transferring, so it goes on while the app is in the background or closed. On the Mac the app does it itself:
+/// there the system holds back what is started while another app is in front, for as long as the processor has something to do.
 @MainActor @Observable
 final class Downloads {
     static let shared = Downloads()
 
-    struct Song: Codable {
+    struct Song: Codable, Sendable {
         var track: Item
         /// Which exact file this is, see `AudioCache`.
         var name: String
@@ -20,7 +21,7 @@ final class Downloads {
         var problem: String?
     }
     /// Something you chose to download: an album, artist, playlist, collection or song.
-    struct Pack: Codable, Identifiable {
+    struct Pack: Codable, Identifiable, Sendable {
         var item: Item
         var songs: [String]
         /// Including songs you've removed since, so they don't come back.
@@ -46,9 +47,24 @@ final class Downloads {
     private var packIndex: [String: Int] = [:]
 
     private let transfers = Transfers()
-    private var active: Set<String> = []
+    private var active: Set<String> = [] {
+        didSet {
+            #if os(macOS)
+            if active.isEmpty, let running = activity { ProcessInfo.processInfo.endActivity(running); activity = nil }
+            else if !active.isEmpty, activity == nil { activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Downloading music") }
+            #endif
+        }
+    }
     private var attempts: [String: Int] = [:]
+    /// Failed a moment ago: not again before this, whatever else gets going meanwhile.
+    private var resting: [String: Date] = [:]
     private var routes: [String: Int] = [:]
+    /// Finding out whether a server is away altogether, after a song didn't arrive.
+    @ObservationIgnored private var searching: Task<Void, Never>?
+    #if os(macOS)
+    /// Keeps the system from slowing the app down while something is on its way and its window is hidden.
+    @ObservationIgnored private var activity: (any NSObjectProtocol)?
+    #endif
     private var started = false
     /// For how many looks each transfer, and all of them together, have been silent.
     @ObservationIgnored private var silence: [String: Int] = [:]
@@ -66,7 +82,7 @@ final class Downloads {
     static var onMobileData: Bool { UserDefaults.standard.bool(forKey: "downloadsMobile") }
 
     private init() {
-        if let data = try? Data(contentsOf: DownloadFiles.list), let kept = try? JSONDecoder().decode(Kept.self, from: data) { songs = kept.songs; packs = kept.packs }
+        if let kept = Storage.read(Kept.self, DownloadFiles.list) { songs = kept.songs; packs = kept.packs }
         reindex()
         transfers.onEvent = { event in Task { @MainActor in Downloads.shared.handle(event) } }
     }
@@ -102,7 +118,7 @@ final class Downloads {
 
     // MARK: Asking
 
-    private static func parts(_ id: String) -> [String] { id.split(separator: "+").map(String.init) }
+    static func parts(_ id: String) -> [String] { id.split(separator: "+").map(String.init) }
 
     private func reindex() {
         songIndex = [:]; albumIndex = [:]; packIndex = [:]
@@ -157,13 +173,23 @@ final class Downloads {
     /// Why nothing is moving right now.
     var obstacle: String? {
         guard isBusy else { return nil }
-        if isPaused { return "Paused" }
-        if isFull { return "Not enough free space" }
-        if !Connection.shared.isOnline { return "Waiting for a connection" }
-        if isWaitingForWiFi { return "Waiting for Wi-Fi" }
+        if let hold { return hold }
+        let away = LibraryStore.shared.awayTags
+        return !away.isEmpty && songs.allSatisfy { $0.value.size != nil || $0.value.problem != nil || isAway($0.key, away) } ? say("Waiting for the server") : nil
+    }
+    private var hold: String? {
+        if isPaused { return say("Paused") }
+        if isFull { return say("Not enough free space") }
+        if !Connection.shared.isOnline { return say("Waiting for a connection") }
+        if isWaitingForWiFi { return say("Waiting for Wi-Fi") }
         return nil
     }
 
+    /// What's here of an album, playlist…, in its order.
+    func tracks(of item: Item) -> [Item] {
+        if let pack = pack(item.ratingKey) { return pack.songs.compactMap { songs[$0] }.filter { $0.size != nil }.map(\.track) }
+        return keys(of: item).compactMap { songs[$0] }.filter { $0.size != nil }.map(\.track).sorted(by: Item.albumOrder)
+    }
     var tracks: [Item] { songs.values.filter { $0.size != nil }.map(\.track) }
     /// Whether an album, artist… has anything that plays without a connection.
     func holds(_ item: Item) -> Bool { !available(in: item).isEmpty }
@@ -171,24 +197,35 @@ final class Downloads {
 
     // MARK: Choosing
 
-    func add(_ item: Item) {
-        guard state(of: item) == .none || state(of: item) == .failed else { return }
-        if state(of: item) == .failed { retry(); return }
-        preparing.insert(item.ratingKey)
+    func add(_ item: Item) { add([item]) }
+
+    /// Several, in this order: what comes first is fetched first, so a song is there before the rest of its album.
+    func add(_ items: [Item]) {
+        if items.contains(where: { state(of: $0) == .failed }) { retry() }
+        let fresh = items.filter { state(of: $0) == .none }
+        guard !fresh.isEmpty else { return }
+        for item in fresh { preparing.insert(item.ratingKey) }
         Task {
-            defer { preparing.remove(item.ratingKey) }
-            do {
-                let found = try await LibraryStore.shared.tracks(for: item).filter { $0.part != nil }
-                guard !found.isEmpty else { LibraryStore.shared.notice = "There’s nothing to download here."; return }
-                let keys = register(found)
-                let pack = Pack(item: item, songs: keys, seen: Set(keys))
-                packs.removeAll { $0.id == pack.id }
-                packs.insert(pack, at: 0)
-                changed()
-                warm(pack)
-                if isWaitingForWiFi { LibraryStore.shared.notice = "Downloads start as soon as you’re on Wi-Fi." }
-            } catch { LibraryStore.shared.notice = error.localizedDescription }
+            for item in fresh { await prepare(item) }
+            if isWaitingForWiFi { LibraryStore.shared.notice = say("Downloads start as soon as you’re on Wi-Fi.") }
         }
+    }
+
+    private func prepare(_ item: Item) async {
+        defer { preparing.remove(item.ratingKey) }
+        var item = item
+        // A song's album or artist, only by name: the server knows its cover.
+        if item.key.isEmpty, let full = try? await LibraryStore.shared.client?.item(item.ratingKey) { item = full }
+        do {
+            let found = try await LibraryStore.shared.tracks(for: item).filter { $0.part != nil }
+            guard !found.isEmpty else { LibraryStore.shared.notice = say("There’s nothing to download here."); return }
+            let keys = register(found)
+            let pack = Pack(item: item, songs: keys, seen: Set(keys))
+            packs.removeAll { $0.id == pack.id }
+            packs.insert(pack, at: 0)
+            changed()
+            warm(pack)
+        } catch { LibraryStore.shared.notice = error.localizedDescription }
     }
 
     /// Adds songs to the list, in order and without duplicates.
@@ -239,7 +276,7 @@ final class Downloads {
         let gone = songs.filter { !needed.contains($0.key) }
         transfers.cancel(Set(gone.keys), keepData: false)
         for (key, song) in gone {
-            songs[key] = nil; fractions[key] = nil; active.remove(key); attempts[key] = nil; routes[key] = nil
+            songs[key] = nil; fractions[key] = nil; active.remove(key); attempts[key] = nil; resting[key] = nil; routes[key] = nil
             try? FileManager.default.removeItem(at: DownloadFiles.song(song.name))
         }
         isFull = false
@@ -255,7 +292,7 @@ final class Downloads {
     }
 
     func retry() {
-        for key in songs.keys where songs[key]?.problem != nil { songs[key]?.problem = nil; attempts[key] = nil; routes[key] = nil }
+        for key in songs.keys where songs[key]?.problem != nil { songs[key]?.problem = nil; attempts[key] = nil; routes[key] = nil; resting[key] = nil }
         isFull = false
         changed()
     }
@@ -274,7 +311,7 @@ final class Downloads {
             while !active.isEmpty {
                 // Counted in looks, not in time: while the app sleeps, nothing is heard either.
                 try? await Task.sleep(for: .seconds(15))
-                guard obstacle == nil else { quiet = 0; silence = [:]; continue }
+                guard hold == nil else { quiet = 0; silence = [:]; continue }
                 quiet += 1
                 // The system runs a few at once; the rest rightly waits.
                 for key in active where silence[key] != nil || active.count <= 6 { silence[key, default: 0] += 1 }
@@ -287,7 +324,7 @@ final class Downloads {
                     guard !stuck.isEmpty else { continue }
                     for key in stuck {
                         routes[key, default: 0] += 1; attempts[key, default: 0] += 1
-                        if attempts[key]! >= 8 { songs[key]?.problem = "The server stopped sending it." }
+                        if attempts[key]! >= 8 { songs[key]?.problem = say("The server stopped sending it.") }
                     }
                     save()
                     await restart(stuck)
@@ -327,16 +364,26 @@ final class Downloads {
         }
     }
 
-    private struct Kept: Codable { var songs: [String: Song]; var packs: [Pack] }
+    private struct Kept: Codable, Sendable { var songs: [String: Song]; var packs: [Pack] }
     private func save() {
-        saving?.cancel()
+        // Hundreds of songs can arrive within a minute: one time for all that came in between.
+        guard saving == nil else { return }
         saving = Task {
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: .milliseconds(isBusy ? 2000 : 400))
             guard !Task.isCancelled else { return }
+            saving = nil
             writeList()
         }
     }
-    private func writeList() { if let data = try? JSONEncoder().encode(Kept(songs: songs, packs: packs)) { try? data.write(to: DownloadFiles.list, options: .atomic) } }
+    private static let writer = DispatchQueue(label: "downloads.save", qos: .utility)
+    /// `now`: it has to be on disk before going on, as the app may be stopped or an old file goes.
+    private func writeList(now: Bool = false) {
+        let kept = Kept(songs: songs, packs: packs)
+        Self.writer.async { if let data = try? JSONEncoder().encode(kept) { try? data.write(to: DownloadFiles.list, options: .atomic) } }
+        if now { Self.writer.sync {} }
+    }
+    /// The app goes to the background and may not come back.
+    func finishSaving() { if saving != nil { saving?.cancel(); saving = nil; writeList(now: true) } }
     private func changed() {
         reindex(); save(); pump()
         LibraryStore.shared.downloadsChanged()
@@ -357,20 +404,35 @@ final class Downloads {
         return request
     }
 
-    /// Hands the system as much as is sensible at once: it works through that on its own, with the app closed too.
+    #if os(macOS)
+    /// Each is timed from its start, so none may wait for its turn in there.
+    private static let atOnce = 6
+    #else
+    /// As much as is sensible: the system works through that on its own, with the app closed too.
+    private static let atOnce = 300
+    #endif
+
     func pump() {
+        // Room may have been made since.
+        if isFull, Storage.free > 600_000_000 { isFull = false }
         guard isSorted, !isPaused, !isFull, LibraryStore.shared.client != nil else { return }
-        let room = 300 - active.count
+        let room = Self.atOnce - active.count
         guard room > 0 else { return }
+        #if os(macOS)
+        let away = LibraryStore.shared.awayTags
+        #else
+        // The system waits for them by itself, also when the app is closed by then.
+        let away = Set<String>()
+        #endif
         // In the order things were added, album after album.
         let waiting = packs.reversed().flatMap(\.songs).filter { key in
-            guard !active.contains(key), let song = songs[key] else { return false }
-            return song.size == nil && song.problem == nil
+            guard !active.contains(key), let song = songs[key], resting[key].map({ $0 <= Date() }) ?? true else { return false }
+            return song.size == nil && song.problem == nil && !isAway(key, away)
         }
         guard !waiting.isEmpty else { return }
         guard Storage.free > 400_000_000 else {
             isFull = true
-            LibraryStore.shared.notice = "There isn’t enough free space to go on downloading."
+            LibraryStore.shared.notice = say("There isn’t enough free space to go on downloading.")
             return
         }
         for key in waiting.prefix(room) {
@@ -378,7 +440,7 @@ final class Downloads {
             // Played before: it only has to move.
             if DownloadFiles.adopt(song.name) { finished(key, size: DownloadFiles.size(song.name)); continue }
             guard let request = request(for: song, key: key) else { continue }
-            active.insert(key)
+            active.insert(key); resting[key] = nil
             transfers.start(request, key: key, file: AudioCache.fileName(song.name), expected: song.track.part?.size)
         }
         watch()
@@ -394,7 +456,7 @@ final class Downloads {
         shrink()
         tidy()
         LibraryStore.shared.downloadsChanged()
-        if !isBusy, let last = packs.first { LibraryStore.shared.notice = packs.count == 1 || progress.total == last.songs.count ? "“\(last.item.title)” is downloaded" : "All downloads are finished" }
+        if !isBusy, let last = packs.first { LibraryStore.shared.notice = packs.count == 1 || progress.total == last.songs.count ? say("“\(last.item.title)” is downloaded") : say("All downloads are finished") }
     }
 
     /// One after the other, while the app is running. Until then the original plays.
@@ -408,7 +470,7 @@ final class Downloads {
                 guard songs[key] != nil else { try? FileManager.default.removeItem(at: DownloadFiles.song(name)); continue }
                 if let size, size < song.size ?? 0 {
                     songs[key]?.name = name; songs[key]?.size = size
-                    writeList()
+                    writeList(now: true)
                     try? FileManager.default.removeItem(at: DownloadFiles.song(song.name))
                 } else {
                     // It stays as it came.
@@ -424,18 +486,41 @@ final class Downloads {
         switch event {
         case .progress(let new): for (key, fraction) in new where active.contains(key) { fractions[key] = fraction; silence[key] = 0; quiet = 0; patience = 3 }
         case .finished(let key, let size): finished(key, size: size); pump()
-        case .failed(let key, let problem, let wrongWay):
+        case .failed(let key, let problem, let wrongWay, let unreachable):
             active.remove(key); fractions[key] = nil; silence[key] = nil
+            #if DEV
+            print("download failed:", key, problem, wrongWay, attempts[key] ?? 0)
+            #endif
             guard songs[key]?.size == nil, songs[key] != nil else { return }
             if Storage.free < 400_000_000 { isFull = true; return }
+            if unreachable { resting[key] = .distantFuture; Task { await brokeOff(key, problem) }; return }
             if wrongWay { routes[key, default: 0] += 1 }
-            let tries = (attempts[key] ?? 0) + 1
-            attempts[key] = tries
-            if tries >= 8 { songs[key]?.problem = problem; save(); return }
-            // Another address right away; the same one after a break.
-            Task { try? await Task.sleep(for: .seconds(wrongWay && tries < 3 ? 0.1 : min(pow(2, Double(tries)), 30))); pump() }
-        case .allDelivered: writeList(); pump()
+            tryAgain(key, problem, soon: wrongWay)
+        case .allDelivered: writeList(now: true); pump()
         }
+    }
+
+    /// A server that's switched off isn't the song's fault: then it waits until the server is back, however long that takes.
+    private func brokeOff(_ key: String, _ problem: String) async {
+        let search = searching ?? Task { await LibraryStore.shared.reconnect(); searching = nil }
+        searching = search
+        await search.value
+        guard songs[key] != nil, resting[key] == .distantFuture else { return }
+        if isAway(key, LibraryStore.shared.awayTags) { resting[key] = nil; return }
+        routes[key, default: 0] += 1
+        tryAgain(key, problem, soon: false)
+    }
+    private func isAway(_ key: String, _ away: Set<String>) -> Bool { !away.isEmpty && Self.parts(key).allSatisfy { away.contains(String($0.prefix { $0 != "~" })) } }
+
+    private func tryAgain(_ key: String, _ problem: String, soon: Bool) {
+        let tries = (attempts[key] ?? 0) + 1
+        attempts[key] = tries
+        if tries >= 8 { songs[key]?.problem = problem; resting[key] = nil; save(); pump(); return }
+        // Another address right away; the same one after a break.
+        let pause = soon && tries < 3 ? 0.1 : min(pow(2, Double(tries)), 30)
+        resting[key] = Date().addingTimeInterval(pause)
+        Task { try? await Task.sleep(for: .seconds(pause + 0.05)); pump() }
+        pump()
     }
 
     // MARK: Pages, covers and lyrics
@@ -486,10 +571,23 @@ final class Downloads {
     /// Playlists, artists and collections grow: new songs are fetched too.
     func lookForNews() {
         let due = packs.filter { [.playlist, .artist, .collection].contains($0.item.kind) && Date().timeIntervalSince($0.checked) > 3 * 3600 }
-        guard !due.isEmpty else { return }
+        lookAgain(due)
+    }
+
+    /// Playlists that were changed, here or anywhere else: what's new is fetched, what's gone is removed. One that isn't listed any more stays:
+    /// its server may be away, or its library switched off.
+    func playlistsChanged(_ old: [Item], _ new: [Item]) {
+        let before = Dictionary(old.map { ($0.ratingKey, $0) }, uniquingKeysWith: { a, _ in a }), now = Dictionary(new.map { ($0.ratingKey, $0) }, uniquingKeysWith: { a, _ in a })
+        lookAgain(packs.filter { $0.item.kind == .playlist && now[$0.id] != nil && now[$0.id] != before[$0.id] })
+    }
+
+    private func lookAgain(_ due: [Pack]) {
+        guard !due.isEmpty, !LibraryStore.shared.isOffline else { return }
         Task {
             for old in due {
-                guard let found = try? await LibraryStore.shared.tracks(for: old.item).filter({ $0.part != nil }), !found.isEmpty, let i = packs.firstIndex(where: { $0.id == old.id }) else { continue }
+                // Half an answer would look as if the rest had been removed.
+                guard let found = try? await MergedClient.$needsAll.withValue(true, operation: { try await LibraryStore.shared.tracks(for: old.item) }).filter({ $0.part != nil }), !found.isEmpty, let i = packs.firstIndex(where: { $0.id == old.id }) else { continue }
+                if let fresh = LibraryStore.shared.playlists?.first(where: { $0.ratingKey == old.id }) { packs[i].item = fresh }
                 let keys = register(found), removed = packs[i].seen.subtracting(packs[i].songs)
                 let new = keys.filter { !packs[i].seen.contains($0) }
                 packs[i].songs = keys.filter { !removed.contains($0) }
@@ -547,15 +645,16 @@ enum DownloadFiles {
     }
 }
 
-/// The system's background downloads. Its callbacks arrive on their own queue.
+/// The transfers themselves. Their callbacks arrive on their own queue.
 final class Transfers: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     enum Event: Sendable {
         case progress([String: Double]), finished(String, Int64), allDelivered
         /// `wrongWay`: the server answered, but not with the file. Another address may have it.
-        case failed(String, String, wrongWay: Bool)
+        /// `unreachable`: nobody answered at all, or the connection broke off.
+        case failed(String, String, wrongWay: Bool, unreachable: Bool)
     }
     var onEvent: (@Sendable (Event) -> Void)?
-    static let identifier = "app.viebomatics.downloads" + (AppInfo.isDemo ? ".demo" : "")
+    static let identifier = AppInfo.downloads
     /// iOS wakes the app with this when everything has arrived, and wants to hear back.
     @MainActor static var woken: (() -> Void)?
 
@@ -568,9 +667,19 @@ final class Transfers: NSObject, URLSessionDownloadDelegate, @unchecked Sendable
 
     override init() {
         super.init()
+        #if os(macOS)
+        let config = URLSessionConfiguration.default
+        config.httpCookieStorage = nil
+        // What versions before 1.5.25 have left with the system.
+        if !UserDefaults.standard.bool(forKey: "ownTransfers") {
+            URLSession(configuration: .background(withIdentifier: Self.identifier)).invalidateAndCancel()
+            UserDefaults.standard.set(true, forKey: "ownTransfers")
+        }
+        #else
         let config = URLSessionConfiguration.background(withIdentifier: Self.identifier)
         config.isDiscretionary = false
         config.sessionSendsLaunchEvents = true
+        #endif
         config.httpMaximumConnectionsPerHost = 8
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 7 * 24 * 3600
@@ -673,10 +782,14 @@ final class Transfers: NSObject, URLSessionDownloadDelegate, @unchecked Sendable
         if lock.withLock({ quiet.remove(task.taskIdentifier) }) != nil { return }
         if let error = error as NSError? {
             if let data = error.userInfo[NSURLSessionDownloadTaskResumeData] as? Data { remember(data, label.key, task) }
-            onEvent?(.failed(label.key, error.localizedDescription, wrongWay: false))
+            #if DEV
+            print("transfer:", error.domain, error.code, error.userInfo.filter { $0.key != NSURLSessionDownloadTaskResumeData }, task.currentRequest?.url?.absoluteString ?? "-", task.countOfBytesReceived, (task.response as? HTTPURLResponse)?.statusCode ?? 0)
+            #endif
+            let away: Set<Int> = [NSURLErrorTimedOut, NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorDNSLookupFailed, NSURLErrorNotConnectedToInternet]
+            onEvent?(.failed(label.key, error.localizedDescription, wrongWay: false, unreachable: error.domain == NSURLErrorDomain && away.contains(error.code)))
         } else {
             let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
-            onEvent?(.failed(label.key, (200..<300).contains(status) ? "The file didn’t arrive completely." : "The server answered with error \(status).", wrongWay: true))
+            onEvent?(.failed(label.key, (200..<300).contains(status) ? say("The file didn’t arrive completely.") : say("The server answered with error \(status)."), wrongWay: true, unreachable: false))
         }
     }
 

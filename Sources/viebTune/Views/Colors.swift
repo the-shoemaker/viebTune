@@ -28,7 +28,7 @@ struct Grain: View {
 }
 
 /// Lightness, colourfulness and hue as the eye sees them (OKLCH). Mixing colours this way never goes muddy.
-struct Tone {
+struct Tone: Equatable {
     var light: Double, chroma: Double, hue: Double
 
     init(_ light: Double, _ chroma: Double, _ hue: Double) { self.light = light; self.chroma = chroma; self.hue = hue }

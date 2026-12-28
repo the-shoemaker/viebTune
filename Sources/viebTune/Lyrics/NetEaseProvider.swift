@@ -1,3 +1,4 @@
+#if !STORE
 import Foundation
 
 /// Second lyrics source: NetEase Cloud Music has a very large catalog (incl. many
@@ -34,7 +35,7 @@ enum NetEaseProvider {
         guard let url = components.url else { return nil }
         var request = URLRequest(url: url)
         request.setValue("https://music.163.com", forHTTPHeaderField: "Referer")
-        let debug = ProcessInfo.processInfo.environment["VIEBTUNE_DEBUG"] != nil
+        let debug = AppInfo.env["VIEBTUNE_DEBUG"] != nil
         guard let (data, _) = try? await session.data(for: request) else { if debug { print("netease: request failed") }; return nil }
         let decoded: SearchResponse
         do { decoded = try JSONDecoder().decode(SearchResponse.self, from: data) } catch { if debug { print("netease: decode", error) }; return nil }
@@ -120,3 +121,4 @@ enum NetEaseProvider {
         return lines
     }
 }
+#endif

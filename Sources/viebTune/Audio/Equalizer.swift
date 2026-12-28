@@ -8,7 +8,12 @@ final class Equalizer {
     nonisolated static let frequencies: [Float] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
     nonisolated static let range = -12.0...12.0
 
-    struct Preset: Codable, Identifiable, Hashable { let name: String; let bands: [Double]; var id: String { name } }
+    struct Preset: Codable, Identifiable, Hashable {
+        let name: String; let bands: [Double]
+        var id: String { name }
+        /// The app's own ones in the language of the system. The names you gave stay as they are.
+        @MainActor var title: String { Equalizer.shared.own.contains(self) ? name : String(localized: String.LocalizationValue(name)) }
+    }
 
     var isOn = UserDefaults.standard.bool(forKey: "equalizerOn") { didSet { UserDefaults.standard.set(isOn, forKey: "equalizerOn"); apply() } }
     var bands = (UserDefaults.standard.array(forKey: "equalizerBands") as? [Double]).flatMap { $0.count == 10 ? $0 : nil } ?? [Double](repeating: 0, count: 10) {

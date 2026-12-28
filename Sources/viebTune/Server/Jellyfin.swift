@@ -18,25 +18,35 @@ enum JellyfinAccount {
         var text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         while text.hasSuffix("/") { text.removeLast() }
         guard !text.isEmpty else { throw Problem.notFound }
-        var options = [text]
+        var options = [text], local = true
         if !text.contains("://") {
             let host = text.split(separator: "/").first.map(String.init) ?? text
             let hasPort = host.hasPrefix("[") ? host.contains("]:") : host.contains(":")
-            options = ["https://" + text, "http://" + text]
-            if !hasPort, !text.contains("/") { options.insert("http://\(text):8096", at: 1); options.append("https://\(text):8920") }
+            let name = host.hasPrefix("[") ? String(host.dropFirst().prefix { $0 != "]" }) : host.split(separator: ":").first.map(String.init) ?? host
+            local = HTTP.isLocal(name)
+            // Next comes the password: never without encryption to somewhere out there, unless "http://" was typed.
+            options = local ? ["https://" + text, "http://" + text] : ["https://" + text]
+            if !hasPort, !text.contains("/") { if local { options.insert("http://\(text):8096", at: 1) }; options.append("https://\(text):8920") }
         }
         let tries = options.map { option in Task { await identify(option, timeout: 6) } }
         for (option, task) in zip(options, tries) { if let found = await task.value { return (option, found.id, found.name) } }
-        throw Problem.notFound
+        throw await !Connection.shared.isOnline ? Problem.offline : local ? Problem.notFound : Problem.notEncrypted
     }
 
     enum Problem: LocalizedError {
-        case notFound, wrongPassword, noQuickConnect
+        case notFound, notEncrypted, offline, wrongPassword, noQuickConnect
         var errorDescription: String? {
             switch self {
-            case .notFound: "There’s no Jellyfin server at this address."
-            case .wrongPassword: "The name or password isn’t right."
-            case .noQuickConnect: "Quick Connect is turned off on this server."
+            case .notFound:
+                #if os(iOS)
+                say("No Jellyfin server answers at this address. Is it running, and may viebTune use the local network? (Settings › Privacy & Security › Local Network)")
+                #else
+                say("No Jellyfin server answers at this address. Is it running, and may viebTune use the local network? (System Settings › Privacy & Security › Local Network)")
+                #endif
+            case .notEncrypted: "No Jellyfin server answers at this address over an encrypted connection. If yours has none, type http:// in front. Your password then travels unprotected."
+            case .offline: say("You’re offline. Connect to the internet or your network, then try again.")
+            case .wrongPassword: say("The name or password isn’t right.")
+            case .noQuickConnect: say("Quick Connect is turned off on this server.")
             }
         }
     }
@@ -88,7 +98,7 @@ struct JellyfinClient: MusicClient {
     var tagKinds: [TagKind] { [.albumGenres, .artistGenres] }
 
     private func get(_ path: String, _ query: [(String, String)] = []) async throws -> PlexRecord {
-        let data = try await AnswerCache.through("\(serverID)|\(userID)|\(path)|\(query)", keep: !query.contains { $0.0 == "searchTerm" || $0.0 == "EnableTotalRecordCount" || $0.0 == "StartIndex" }) {
+        let data = try await AnswerCache.through("\(serverID)|\(userID)|\(path)|\(query)", keep: !query.contains { $0.0 == "searchTerm" || $0.0 == "EnableTotalRecordCount" || $0.0 == "StartIndex" } && path != "/UserViews") {
             try await HTTP.data("GET", HTTP.url(baseURL + path, [("userId", userID)] + query), headers: headers)
         }
         return try JSONDecoder().decode(PlexRecord.self, from: data)
@@ -194,13 +204,14 @@ struct JellyfinClient: MusicClient {
     }
 
     func songs(_ library: String) async throws -> [Item] {
-        var all: [Item] = []
+        var all: [Item] = [], read = 0
         while true {
-            let found = try await self.all("Audio", in: library, [("StartIndex", String(all.count)), ("Limit", "2000")])
-            all += found
+            let found = try await get("/Items", [("IncludeItemTypes", "Audio"), ("Recursive", "true"), ("ParentId", library), ("SortBy", "SortName"), ("Fields", "MediaSources,Genres"), ("StartIndex", String(read)), ("Limit", "2000")]).records("Items")
+            all += found.compactMap(Self.item); read += found.count
             guard found.count >= 2000 else { return all }
         }
     }
+    func ratedSongs(_ library: String) async throws -> [Item] { try await all("Audio", in: library, [("Filters", "IsFavorite")]) }
 
     // Playlists and collections
 
@@ -211,19 +222,33 @@ struct JellyfinClient: MusicClient {
     func tracks(ofPlaylist id: String) async throws -> [Item] {
         try await items("/Playlists/\(id)/Items", [("Fields", "MediaSources,Genres")]).filter { $0.kind == .track }
     }
-    func createPlaylist(_ title: String, tracks: [String], library: String) async throws {
-        try await send("POST", "/Playlists", body: ["Name": title, "Ids": tracks, "UserId": userID, "MediaType": "Audio"])
+    func createPlaylist(_ title: String, tracks: [String], library: String) async throws -> String? {
+        // Jellyfin shows new playlists to everyone on the server unless it's told not to.
+        let body: [String: Any] = ["Name": title, "Ids": tracks, "UserId": userID, "MediaType": "Audio", "IsPublic": false]
+        let data = try await HTTP.data("POST", HTTP.url(baseURL + "/Playlists"), headers: headers, body: JSONSerialization.data(withJSONObject: body))
+        return (try? JSONDecoder().decode(PlexRecord.self, from: data))?.string("Id")
     }
-    func rename(playlist id: String, to title: String) async throws { try await send("POST", "/Playlists/\(id)", body: ["Name": title]) }
+    func rename(_ list: Item, to title: String) async throws {
+        guard list.kind == .collection else { return try await send("POST", "/Playlists/\(list.ratingKey)", body: ["Name": title]) }
+        // Everything about it has to be sent back along with the new name.
+        let data = try await HTTP.data("GET", HTTP.url(baseURL + "/Items/\(list.ratingKey)", [("userId", userID)]), headers: headers)
+        guard var all = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw PlexError.badResponse }
+        all["Name"] = title
+        try await send("POST", "/Items/\(list.ratingKey)", body: all)
+    }
     func add(_ tracks: [String], toPlaylist id: String) async throws {
         // Ids travel in the address, which can't get endlessly long.
         for start in stride(from: 0, to: tracks.count, by: 100) {
             try await send("POST", "/Playlists/\(id)/Items", [("ids", tracks[start..<min(start + 100, tracks.count)].joined(separator: ",")), ("userId", userID)])
         }
     }
-    func remove(_ track: Item, fromPlaylist id: String) async throws {
+    func remove(_ tracks: [Item], fromPlaylist id: String) async throws {
+        let entries = tracks.compactMap(\.playlistEntry)
+        for start in stride(from: 0, to: entries.count, by: 100) { try await send("DELETE", "/Playlists/\(id)/Items", [("entryIds", entries[start..<min(start + 100, entries.count)].joined(separator: ","))]) }
+    }
+    func move(_ track: Item, after: Item?, to index: Int, inPlaylist id: String) async throws {
         guard let entry = track.playlistEntry else { return }
-        try await send("DELETE", "/Playlists/\(id)/Items", [("entryIds", entry)])
+        try await send("POST", "/Playlists/\(id)/Items/\(entry)/Move/\(index)")
     }
 
     /// Collections can hold anything, films too. Only those with music count.
@@ -251,7 +276,8 @@ struct JellyfinClient: MusicClient {
     func remove(_ item: Item, fromCollection id: String) async throws { try await send("DELETE", "/Collections/\(id)/Items", [("ids", item.ratingKey)]) }
     func delete(_ list: Item) async throws { try await send("DELETE", "/Items/\(list.ratingKey)") }
 
-    func rate(_ id: String, stars: Double) async throws { try await send(stars > 0 ? "POST" : "DELETE", "/UserFavoriteItems/\(id)", [("userId", userID)]) }
+    /// Next to a Plex server the same album gets stars there: only four or five make it a favourite here.
+    func rate(_ id: String, stars: Double) async throws { try await send(stars >= 4 ? "POST" : "DELETE", "/UserFavoriteItems/\(id)", [("userId", userID)]) }
 
     // Now playing
 
@@ -272,7 +298,9 @@ struct JellyfinClient: MusicClient {
     }
 
     func timeline(_ track: Item, state: String, position: Double) async {
-        await Reporter.shared.report(track.ratingKey, state, position) { path, body in try? await send("POST", path, body: body) }
+        await Reporter.shared.report(track.ratingKey, state, position) { path, body in
+            _ = try? await HTTP.data("POST", HTTP.url(baseURL + path), headers: headers, timeout: 10, body: JSONSerialization.data(withJSONObject: body))
+        }
     }
 
     // Media
@@ -337,6 +365,6 @@ struct JellyfinClient: MusicClient {
                     lastViewedAt: seconds(user?.string("LastPlayedDate")), userRating: user?.bool("IsFavorite") == true ? 10 : nil,
                     count: r.int("ChildCount"), subtype: nil, smart: false, playlistItemID: nil, playlistEntry: r.string("PlaylistItemId"),
                     summary: r.string("Overview"), genre: r.strings("Genres").first, part: part,
-                    plays: user?.int("PlayCount"), listeners: nil)
+                    plays: user?.int("PlayCount"), listeners: nil, hearted: user?.bool("IsFavorite") == true ? true : nil)
     }
 }

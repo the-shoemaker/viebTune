@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// What swiping a row does, the same in every list. To the right: add it to the queue, with nothing beside it, so pulling far enough is all it takes. To the left: keep it, or take it away.
+/// What swiping a row does, the same in every list. To the right: add it to the end of the queue. To the left: play it next. Pulling far enough is all either takes;
+/// in your own playlists the left also offers to take it out, and then both stay open to be tapped.
 /// Ours instead of the system's: those want a long pull on iPhone and cut their buttons off where the row begins. On the Mac they took scrolling away from the page whenever
 /// two fingers started a pixel sideways, and even from whatever lay on top of it.
 struct RowSwipes: ViewModifier {
@@ -11,7 +12,6 @@ struct RowSwipes: ViewModifier {
     var margin: CGFloat = 0
     private var player: Player { .shared }
     private var store: LibraryStore { .shared }
-    private var downloads: Downloads { .shared }
 
     private var leavesPlaylist: Bool { playlist?.smart == false && (item.playlistItemID != nil || item.playlistEntry != nil) }
 
@@ -20,23 +20,16 @@ struct RowSwipes: ViewModifier {
         Task { do { action(try await store.tracks(for: item)) } catch { store.notice = error.localizedDescription } }
     }
 
-    private var queueing: SwipeChoice { SwipeChoice(title: "Add to Queue", symbol: "text.line.last.and.arrowtriangle.forward", color: Color.sky) { withSongs(player.addToQueue) } }
+    private var queueing: SwipeChoice { SwipeChoice(title: say("Add to Queue"), symbol: "text.append", color: Color.sky) { withSongs(player.addToQueue) } }
     private var removal: SwipeChoice? {
         guard leavesPlaylist, let playlist else { return nil }
-        return SwipeChoice(title: "Remove from Playlist", symbol: "minus.circle", color: .red) { store.remove(item, from: playlist) }
+        return SwipeChoice(title: say("Remove from Playlist"), symbol: "minus.circle", color: .red) { store.remove(item, from: playlist) }
     }
-    private var download: SwipeChoice {
-        switch downloads.state(of: item) {
-        case .none: SwipeChoice(title: "Download", symbol: "arrow.down", color: .blue) { downloads.add(item) }
-        case .failed: SwipeChoice(title: "Try Download Again", symbol: "arrow.clockwise", color: .blue) { downloads.add(item) }
-        case .loading: SwipeChoice(title: "Cancel Download", symbol: "xmark", color: .gray) { downloads.remove(item) }
-        case .done: SwipeChoice(title: "Remove Download", symbol: "trash", color: .red) { Navigator.shared.prompt = .ask(.removeDownload(item)) }
-        }
-    }
+    private var playingNext: SwipeChoice { SwipeChoice(title: say("Play Next"), symbol: "text.line.first.and.arrowtriangle.forward", color: .indigo) { withSongs(player.playNext) } }
     private var isSwipeable: Bool { [.track, .album, .artist, .playlist, .collection].contains(item.kind) }
 
     @ViewBuilder func body(content: Content) -> some View {
-        if isSwipeable { content.modifier(SwipePills(queueing: queueing, download: download, removal: removal, margin: margin)) } else { content }
+        if isSwipeable { content.modifier(SwipePills(queueing: queueing, trailing: playingNext, removal: removal, margin: margin)) } else { content }
     }
 }
 
@@ -44,7 +37,8 @@ struct SwipeChoice: Identifiable { let title: String, symbol: String, color: Col
 
 /// The swipes themselves: one thing to the right, one or two to the left.
 struct SwipePills: ViewModifier {
-    let queueing: SwipeChoice, download: SwipeChoice
+    /// The one to the right, and the first to the left.
+    let queueing: SwipeChoice, trailing: SwipeChoice
     var removal: SwipeChoice?
     var margin: CGFloat = 0
     /// Not while the list is doing something else.
@@ -78,7 +72,7 @@ struct SwipePills: ViewModifier {
             #endif
             .onChange(of: open.id) { old, new in if old == id, new != id { goHome() } }
             .accessibilityAction(named: queueing.title) { queueing.run() }
-            .accessibilityAction(named: download.title) { download.run() }
+            .accessibilityAction(named: trailing.title) { trailing.run() }
     }
     private static let home = Animation.spring(response: 0.36, dampingFraction: 0.82)
 
@@ -87,11 +81,11 @@ struct SwipePills: ViewModifier {
             // Two to choose from: these stay open to be tapped.
             let room = (-x - Self.gap * 2) / 2
             HStack(spacing: Self.gap) {
-                Button { close(); Haptics.drop(); download.run() } label: { pill(download, room: room, edge: .trailing, always: true) }
+                Button { close(); Haptics.drop(); trailing.run() } label: { pill(trailing, room: room, edge: .trailing, always: true) }
                 Button { close(); Haptics.drop(); removal.run() } label: { pill(removal, room: room, edge: .trailing, always: true) }
             }
             .buttonStyle(.plain)
-        } else { pill(download, room: -x - Self.gap, edge: .trailing) }
+        } else { pill(trailing, room: -x - Self.gap, edge: .trailing) }
     }
 
     /// It grows out of the edge and always keeps its distance from the song, so nothing ever cuts through it.
@@ -125,7 +119,8 @@ struct SwipePills: ViewModifier {
             if raw + speed * 0.1 < -Self.slot { open.id = id; withAnimation(Self.home) { x = -Self.slot * 2 } } else { close() }
             return
         }
-        if armed { (raw > 0 ? queueing : download).run() }
+        // Nowhere at the end: the system took the gesture away. That's not letting go.
+        if armed, by != 0 { (raw > 0 ? queueing : trailing).run() }
         close()
     }
 

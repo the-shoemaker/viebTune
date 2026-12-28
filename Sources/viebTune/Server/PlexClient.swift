@@ -3,12 +3,16 @@ import Foundation
 enum PlexError: LocalizedError {
     case status(Int), unreachable, badResponse
 
+    var isServerFault: Bool { if case .status(500...) = self { true } else { false } }
+
     var errorDescription: String? {
         switch self {
-        case .status(401): "Your sign-in has expired. Sign out and in again."
-        case .status(let code): "The server answered with an error (\(code))."
-        case .unreachable: "Your server can’t be reached."
-        case .badResponse: "The server sent something unexpected."
+        case .status(401): say("Your sign-in has expired. Sign in again in the settings.")
+        case .status(403): say("Your account isn’t allowed to do that on this server.")
+        case .status(404): say("It isn’t on the server any more.")
+        case .status(let code): say("The server answered with an error (\(code)).")
+        case .unreachable: say("Your server can’t be reached.")
+        case .badResponse: say("The server sent something unexpected.")
         }
     }
 }
@@ -47,12 +51,41 @@ enum HTTP {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 25
         config.httpMaximumConnectionsPerHost = 8
-        return URLSession(configuration: config)
+        return URLSession(configuration: config, delegate: Redirects(), delegateQueue: nil)
     }()
+
+    /// Keys, cookies and tokens are meant for one server. Sent on to another one, the request goes there without them.
+    final class Redirects: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
+            HTTP.redirected(request, from: response.url ?? task.originalRequest?.url)
+        }
+    }
+    static func redirected(_ request: URLRequest, from old: URL?) -> URLRequest {
+        guard let old, let new = request.url else { return request }
+        func port(_ url: URL) -> Int { url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80) }
+        // The same server, only encrypted from now on, may have them.
+        let isSame = old.host?.lowercased() == new.host?.lowercased() && (new.scheme?.lowercased() == "https" || old.scheme?.lowercased() == "http") && (port(old) == port(new) || (port(old) == 80 && port(new) == 443))
+        guard !isSame else { return request }
+        var request = request
+        for name in ["X-Plex-Token", "X-Api-Key", "Authorization", "Cookie", "CF-Access-Client-Id", "CF-Access-Client-Secret"] { request.setValue(nil, forHTTPHeaderField: name) }
+        return request
+    }
+
+    /// In the house, or on a private network: an address that nobody outside can listen in on, and that rarely has a certificate.
+    static func isLocal(_ host: String) -> Bool {
+        let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if host.contains(":") { return host == "::1" || host.hasPrefix("fe80") || host.hasPrefix("fc") || host.hasPrefix("fd") }
+        let parts = host.split(separator: ".").map(String.init), numbers = parts.compactMap { UInt8($0) }
+        if parts.count == 4, numbers.count == 4 {
+            return numbers[0] == 10 || numbers[0] == 127 || (numbers[0] == 192 && numbers[1] == 168) || (numbers[0] == 172 && (16...31).contains(numbers[1]))
+                || (numbers[0] == 169 && numbers[1] == 254) || (numbers[0] == 100 && (64...127).contains(numbers[1])) // Tailscale's
+        }
+        return parts.count == 1 || ["local", "lan", "home", "internal", "localdomain", "intranet", "box"].contains(parts.last ?? "") || host.hasSuffix(".home.arpa") || host.hasSuffix(".ts.net")
+    }
 
     /// Asks over a connection of its own: one that died quietly would make a healthy server look gone.
     static func ask(_ url: URL?, headers: [String: String], timeout: TimeInterval) async throws -> Data {
-        let own = URLSession(configuration: .ephemeral)
+        let own = URLSession(configuration: .ephemeral, delegate: Redirects(), delegateQueue: nil)
         defer { own.finishTasksAndInvalidate() }
         return try await data("GET", url, headers: headers, timeout: timeout, over: own)
     }
@@ -165,6 +198,8 @@ enum PlexAccount {
 enum AnswerCache {
     /// True: answer from disk or fail, without asking the server.
     @TaskLocal static var only = false
+    /// True: only what the server says right now. For changing something, old answers are of no use.
+    @TaskLocal static var fresh = false
 
     /// Notes whether the server said anything new compared with what was kept.
     final class News: @unchecked Sendable {
@@ -179,7 +214,7 @@ enum AnswerCache {
     static let directory: URL = {
         // Not in the caches folder: iOS would empty it, and then nothing opens without a connection.
         Storage.folder("Library", movingFrom: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("\(Bundle.main.bundleIdentifier ?? "viebOmatics")/\(AppInfo.isDemo ? "Demo" : "Library")", isDirectory: true))
+            .appendingPathComponent("\(AppInfo.id)/\(AppInfo.isDemo ? "Demo" : "Library")", isDirectory: true))
     }()
     private static func file(_ key: String) -> URL { directory.appendingPathComponent(AudioCache.fileName(key) + ".json") }
     static func read(_ key: String) -> Data? { try? Data(contentsOf: file(key)) }
@@ -187,19 +222,29 @@ enum AnswerCache {
 
     /// Asks the server and keeps the answer. Without a connection, the last answer has to do.
     static func through(_ key: String, keep: Bool, _ ask: () async throws -> Data) async throws -> Data {
-        if only { if let kept = read(key) { return kept }; throw PlexError.unreachable }
+        if only { if let kept = read(key) { AudioCache.touch(file(key)); return kept }; throw PlexError.unreachable }
         do {
             let data = try await ask()
             // The same answer again needn't be written again.
             let new = !keep || read(key) != data
             news?.heard(new)
-            if keep, new { write(data, key) }
+            if keep { if new { write(data, key) } else { AudioCache.touch(file(key)) } }
             return data
-        } catch let error as URLError where error.code != .cancelled {
-            guard let kept = read(key) else { throw error }
+        } catch {
+            // A proxy in front of a server that's switched off answers in its place, with an error of its own.
+            guard keep, !fresh, isAbsence(error) || isRefusal(error) || (error as? PlexError)?.isServerFault == true, let kept = read(key) else { throw error }
             return kept
         }
     }
+
+    /// Nobody there, as opposed to a server that says no.
+    static func isAbsence(_ error: Error) -> Bool {
+        if let error = error as? URLError { return error.code != .cancelled }
+        switch error as? PlexError { case .status(502...504), .status(520...530), .unreachable: return true; default: return false }
+    }
+
+    /// The sign-in has ended. What was there before stays on screen until it's renewed.
+    static func isRefusal(_ error: Error) -> Bool { if case .status(401)? = error as? PlexError { true } else { false } }
 
     static func clear() {
         for url in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: url) }
@@ -237,7 +282,8 @@ struct PlexClient: MusicClient {
     // Browsing
 
     func libraries() async throws -> [MusicLibrary] {
-        try await container("/library/sections").records("Directory").compactMap { r in
+        // Never from memory: this is also how it's found out that a sign-in has ended.
+        try await container("/library/sections", keep: false).records("Directory").compactMap { r in
             guard r.string("type") == "artist", let id = r.string("key") else { return nil }
             return MusicLibrary(id: id, title: r.string("title") ?? "Music")
         }
@@ -333,13 +379,26 @@ struct PlexClient: MusicClient {
     }
 
     func songs(_ library: String) async throws -> [Item] {
-        var all: [Item] = []
+        var all: [Item] = [], read = 0
         while true {
             let page = try await container("/library/sections/\(library)/all", [("type", "10"), ("excludeElements", "Collection,Director,Image,UltraBlurColors,Genre,Mood,Style,Guid"), ("excludeFields", "art,guid,summary,studio,updatedAt,parentThumb,grandparentThumb,grandparentArt"),
-                                                                                  ("X-Plex-Container-Start", String(all.count)), ("X-Plex-Container-Size", "2000")], keep: false)
-            let found = page.records("Metadata").compactMap(\.item)
-            all += found
-            guard found.count >= 2000, all.count < (page.int("totalSize") ?? 0) else { return all }
+                                                                                  ("X-Plex-Container-Start", String(read)), ("X-Plex-Container-Size", "2000")], keep: false)
+            // Counted before anything unreadable is left out, or one odd song would end the list there.
+            let found = page.records("Metadata")
+            all += found.compactMap(\.item); read += found.count
+            guard found.count >= 2000, read < (page.int("totalSize") ?? 0) else { return all }
+        }
+    }
+
+    func ratedSongs(_ library: String) async throws -> [Item] {
+        var all: [Item] = [], read = 0
+        while true {
+            let page = try await items("/library/sections/\(library)/all", [("type", "10"), ("sort", "userRating:desc"), ("X-Plex-Container-Start", String(read)), ("X-Plex-Container-Size", "500")])
+            read += page.count
+            let rated = page.filter { ($0.userRating ?? 0) > 0 }
+            all += rated
+            // Unrated ones come last.
+            guard page.count >= 500, rated.count == page.count else { return all }
         }
     }
 
@@ -352,16 +411,41 @@ struct PlexClient: MusicClient {
     func rate(_ id: String, stars: Double) async throws {
         try await send("GET", "/:/rate", [("identifier", "com.plexapp.plugins.library"), ("key", id), ("rating", String(stars > 0 ? stars * 2 : -1))])
     }
-    func createPlaylist(_ title: String, tracks: [String], library: String) async throws {
-        let target = tracks.isEmpty ? "server://\(serverID)/com.plexapp.plugins.library/library/sections/\(library)" : uri(tracks)
-        try await send("POST", "/playlists", [("type", "audio"), ("title", title), ("smart", "0"), ("uri", target)])
+    /// Ids travel in the address, which can't get endlessly long.
+    private static let atOnce = 100
+
+    func createPlaylist(_ title: String, tracks: [String], library: String) async throws -> String? {
+        func create(_ uri: String?) async throws -> PlexRecord? {
+            let data = try await HTTP.data("POST", HTTP.url(baseURL + "/playlists", [("type", "audio"), ("title", title), ("smart", "0")] + (uri.map { [("uri", $0)] } ?? [])), headers: headers)
+            return (try? JSONDecoder().decode(PlexRecord.self, from: data))?.record("MediaContainer")?.records("Metadata").first
+        }
+        guard tracks.isEmpty else {
+            let id = try await create(uri(Array(tracks.prefix(Self.atOnce))))?.string("ratingKey")
+            if tracks.count > Self.atOnce, let id { try await add(Array(tracks.dropFirst(Self.atOnce)), toPlaylist: id) }
+            return id
+        }
+        // Without songs it's empty. Servers that insist on some get their library's address, and lose whatever they made of it.
+        do { return try await create(nil)?.string("ratingKey") } catch PlexError.status(400) {
+            let made = try await create("server://\(serverID)/com.plexapp.plugins.library/library/sections/\(library)")
+            guard let id = made?.string("ratingKey") else { return nil }
+            if (made?.int("leafCount") ?? 0) > 0 { try await send("DELETE", "/playlists/\(id)/items") }
+            return id
+        }
     }
-    func rename(playlist id: String, to title: String) async throws { try await send("PUT", "/playlists/\(id)", [("title", title)]) }
+    func rename(_ list: Item, to title: String) async throws {
+        if list.kind == .collection { try await send("PUT", "/library/metadata/\(list.ratingKey)", [("title.value", title), ("title.locked", "1")]) }
+        else { try await send("PUT", "/playlists/\(list.ratingKey)", [("title", title)]) }
+    }
     func delete(_ list: Item) async throws { try await send("DELETE", (list.kind == .collection ? "/library/collections/" : "/playlists/") + list.ratingKey) }
-    func add(_ tracks: [String], toPlaylist id: String) async throws { try await send("PUT", "/playlists/\(id)/items", [("uri", uri(tracks))]) }
-    func remove(_ track: Item, fromPlaylist id: String) async throws {
+    func add(_ tracks: [String], toPlaylist id: String) async throws {
+        for start in stride(from: 0, to: tracks.count, by: Self.atOnce) { try await send("PUT", "/playlists/\(id)/items", [("uri", uri(Array(tracks[start..<min(start + Self.atOnce, tracks.count)])))]) }
+    }
+    func remove(_ tracks: [Item], fromPlaylist id: String) async throws {
+        for entry in tracks.compactMap(\.playlistItemID) { try await send("DELETE", "/playlists/\(id)/items/\(entry)") }
+    }
+    func move(_ track: Item, after: Item?, to index: Int, inPlaylist id: String) async throws {
         guard let entry = track.playlistItemID else { return }
-        try await send("DELETE", "/playlists/\(id)/items/\(entry)")
+        try await send("PUT", "/playlists/\(id)/items/\(entry)/move", after?.playlistItemID.map { [("after", String($0))] } ?? [])
     }
 
     func createCollection(_ title: String, with item: Item, library: String) async throws {
@@ -371,11 +455,11 @@ struct PlexClient: MusicClient {
     func remove(_ item: Item, fromCollection id: String) async throws { try await send("DELETE", "/library/collections/\(id)/items/\(item.ratingKey)") }
 
     func timeline(_ track: Item, state: String, position: Double) async {
-        try? await send("GET", "/:/timeline", [
+        _ = try? await HTTP.data("GET", HTTP.url(baseURL + "/:/timeline", [
             ("type", "music"), ("key", track.key), ("ratingKey", track.ratingKey), ("state", state),
             ("time", String(Int(position * 1000))), ("playbackTime", String(Int(position * 1000))),
             ("duration", String(Int(track.duration ?? 0))), ("context", "source:content.library"), ("hasMDE", "1"),
-        ])
+        ]), headers: headers, timeout: 10)
     }
 
     // Media

@@ -242,6 +242,9 @@ struct SyncedLyricsView: View {
                 .animation(.easeInOut(duration: 0.9), value: distance)
                 .animation(.easeInOut(duration: 0.5), value: model.following)
                 .onTapGesture { model.seek(toLine: line.id) }
+                .accessibilityElement(children: .ignore).accessibilityLabel(line.text)
+                .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton).accessibilityHint("Plays from here")
+                .accessibilityAction { model.seek(toLine: line.id) }
         case .gap(_, let start, let end):
             // Always laid out (dim when inactive), so nothing pops in and pushes lines around.
             GapView(start: start, end: end, isActive: isActive, fontSize: layout.fontSize, alignment: settings.alignment)
@@ -392,6 +395,9 @@ struct KaraokeLyricsView: View {
                 .animation(.easeOut(duration: 0.25), value: isActive)
                 .contentShape(Rectangle())
                 .onTapGesture { model.seek(toLine: line.id) }
+                .accessibilityElement(children: .ignore).accessibilityLabel(line.text)
+                .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton).accessibilityHint("Plays from here")
+                .accessibilityAction { model.seek(toLine: line.id) }
         case .gap(_, let start, let end):
             GapView(start: start, end: end, isActive: isActive, fontSize: layout.fontSize, alignment: settings.alignment)
                 .opacity(isActive ? 1 : 0.4)

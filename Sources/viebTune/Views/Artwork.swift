@@ -17,8 +17,8 @@ private final class PictureMemory: @unchecked Sendable {
         // Still enough for what's on the screen.
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in self?.trim(to: 70 << 20) }
         #endif
-        let source = DispatchSource.makeMemoryPressureSource(eventMask: .critical, queue: .global())
-        source.setEventHandler { [weak self] in self?.trim(to: 40 << 20) }
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global())
+        source.setEventHandler { [weak self, weak source] in self?.trim(to: source?.data.contains(.critical) == true ? 40 << 20 : 90 << 20) }
         source.activate()
         pressure = source
     }
@@ -35,6 +35,7 @@ private final class PictureMemory: @unchecked Sendable {
         }
         if full { trim(to: Self.limit * 4 / 5) }
     }
+    func empty() { lock.withLock { all = [:]; total = 0 } }
     private func trim(to size: Int) {
         lock.withLock {
             guard total > size else { return }
@@ -46,6 +47,27 @@ private final class PictureMemory: @unchecked Sendable {
     }
 }
 
+/// Covers on disk, nothing but the pictures themselves. Up to half a gigabyte, the oldest go first.
+enum PictureFiles {
+    private static let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(Bundle.main.bundleIdentifier ?? AppInfo.folder)
+    private static let folder: URL = {
+        let folder = caches.appendingPathComponent("Covers", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }()
+    private static func file(_ key: String) -> URL { folder.appendingPathComponent(AudioCache.fileName(key)) }
+    static func read(_ key: String) -> Data? { try? Data(contentsOf: file(key)) }
+    static func write(_ data: Data, _ key: String) { try? data.write(to: file(key), options: .atomic) }
+    static func wipe() { try? FileManager.default.removeItem(at: folder); try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+
+    /// Once after starting, in the background.
+    static func tidy() {
+        // Versions before this one left it to the system's cache, which kept sign-ins beside the pictures.
+        for old in ["Artwork", "Cache.db", "Cache.db-shm", "Cache.db-wal", "fsCachedData"] { try? FileManager.default.removeItem(at: caches.appendingPathComponent(old)) }
+        Storage.prune(folder, limit: 500 << 20)
+    }
+}
+
 /// Loads covers through the server's resizer, keeps them in memory and on disk.
 actor ImageLoader {
     static let shared = ImageLoader()
@@ -53,15 +75,26 @@ actor ImageLoader {
     private nonisolated let memory = PictureMemory()
     private var running: [String: Task<PlatformImage?, Never>] = [:]
     private let session: URLSession = {
-        let config = URLSessionConfiguration.default
-        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("\(Bundle.main.bundleIdentifier ?? AppInfo.folder)/Artwork")
-        config.urlCache = URLCache(memoryCapacity: 0, diskCapacity: 500 * 1024 * 1024, directory: dir)
-        config.requestCachePolicy = .returnCacheDataElseLoad
+        // Without the system's cache: it writes down the sign-in that every request carries.
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
         config.timeoutIntervalForRequest = 8
-        return URLSession(configuration: config)
+        config.httpMaximumConnectionsPerHost = 8
+        return URLSession(configuration: config, delegate: HTTP.Redirects(), delegateQueue: nil)
     }()
 
     private static func key(_ path: String, _ size: Int) -> String { "\(size)|\(path)" }
+
+    /// Somebody signed out.
+    nonisolated func forget() {
+        memory.empty()
+        Task { await wipe() }
+    }
+    private func wipe() {
+        PictureFiles.wipe()
+        try? FileManager.default.removeItem(at: Self.people)
+    }
+    private static let people = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("\(Bundle.main.bundleIdentifier ?? AppInfo.folder)/People")
 
     /// Already loaded: shown immediately, without a fade.
     nonisolated func cached(_ path: String, size: Int) -> PlatformImage? { memory[Self.key(path, size)] }
@@ -79,8 +112,8 @@ actor ImageLoader {
         let kept = DownloadFiles.hasCover(path) ? DownloadFiles.cover(path) : nil
         let request = await LibraryStore.shared.client?.imageRequest(path, size: size)
         let task = Task<PlatformImage?, Never> { [session, request] in
-            var data = kept.flatMap { try? Data(contentsOf: $0) }
-            if data == nil, let request, let (loaded, response) = try? await session.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 { data = loaded }
+            var data = kept.flatMap { try? Data(contentsOf: $0) } ?? PictureFiles.read(key)
+            if data == nil, let request, let (loaded, response) = try? await session.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 { data = loaded; PictureFiles.write(loaded, key) }
             guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
             // Decode here, not on the main thread while scrolling.
             let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: size,
@@ -102,7 +135,7 @@ actor ImageLoader {
     func picture(_ url: URL) async -> PlatformImage? {
         let key = "person|" + url.absoluteString
         if let hit = memory[key] { return hit }
-        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("\(Bundle.main.bundleIdentifier ?? AppInfo.folder)/People")
+        let folder = Self.people
         let file = folder.appendingPathComponent(SHA256.hash(data: Data(url.absoluteString.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined())
         let age = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate).map { Date().timeIntervalSince($0) } ?? .infinity
         var data = try? Data(contentsOf: file)
@@ -232,8 +265,19 @@ struct BlurredCover: View {
 /// Behind the player and lyrics: the cover's own colours as soft light, rich but always dark enough for white text.
 struct ArtworkBackdrop: View {
     let path: String?
-    @State private var tones = ArtworkBackdrop.plain
+    @State private var tones: [Tone]
     private static let plain = [Tone](repeating: Tone(0.24, 0, 0), count: 9)
+
+    /// In colour from the first moment: the cover was on the screen somewhere already.
+    init(path: String?) { self.path = path; _tones = State(initialValue: path.flatMap(Self.kept) ?? Self.plain) }
+
+    @MainActor private static var last: (path: String, tones: [Tone])?
+    @MainActor private static func kept(_ path: String) -> [Tone]? {
+        if let last, last.path == path { return last.tones }
+        guard let new = ImageLoader.shared.tonesAtHand(path) else { return nil }
+        last = (path, new)
+        return new
+    }
 
     var body: some View {
         MeshGradient(width: 3, height: 3,
@@ -244,6 +288,8 @@ struct ArtworkBackdrop: View {
             .task(id: path) {
                 let new = await path.asyncMap { await ImageLoader.shared.tones($0) } ?? nil
                 guard !Task.isCancelled else { return }
+                if let path, let new { Self.last = (path, new) }
+                guard tones != new ?? Self.plain else { return }
                 withAnimation(.easeInOut(duration: 1.1)) { tones = new ?? Self.plain }
             }
     }

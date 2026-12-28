@@ -38,7 +38,7 @@ struct TagsPage: View {
             }
             .pagePadding()
             // The title is in a bar of its own here.
-            .padding(.top, 6 - pageTop)
+            .padding(.top, 6 - pageTopRoom)
         }
         .scrollPosition($position)
         .onChange(of: topCalls) { withAnimation(.smooth(duration: 0.45)) { position.scrollTo(edge: .top) } }
@@ -126,10 +126,10 @@ private struct Tile: View {
     @State private var spot = UUID()
 
     var body: some View {
-        Button { Haptics.tap(); open(spot) } label: {
+        Button { open(spot) } label: {
             TileArt(tile: look, hovering: hovering)
                 .overlay(alignment: .topLeading) {
-                    Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(.white).shadow(color: .black.opacity(0.25), radius: 4, y: 1)
+                    Text(title).font(.scaled(size: 17, weight: .bold)).foregroundStyle(.white).shadow(color: .black.opacity(0.25), radius: 4, y: 1)
                         .lineLimit(2).multilineTextAlignment(.leading).minimumScaleFactor(0.8)
                         .padding(14).padding(.trailing, 30)
                 }
@@ -159,11 +159,11 @@ struct TagPage: View {
 
     var body: some View {
         let found = items.found(by: find), look = covers.look(tag, isArtist: kind.isArtist)
-        let what = kind.isArtist ? (items.count == 1 ? "artist" : "artists") : (items.count == 1 ? "album" : "albums")
+        let count = kind.isArtist ? artists(items.count) : albums(items.count)
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 if find.isEmpty || sizeClass != .compact {
-                    Header(item: nil, title: tag.title, subtitle: nil, detail: "\(kind.field.capitalized) • \(items.count) \(what)", key: Route.tag(kind, tag).landing, tile: look,
+                    Header(item: nil, title: tag.title, subtitle: nil, detail: "\(kind.single) • \(count)", key: Route.tag(kind, tag).landing, tile: look,
                            play: { Player.shared.play(tag, kind: kind, shuffled: $0) }) {
                         Menu { TagMenu(kind: kind, tag: tag) } label: { Image(systemName: "ellipsis") }
                             .menuButton().accessibilityLabel("More")
@@ -171,7 +171,7 @@ struct TagPage: View {
                 }
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text(kind.isArtist ? "Artists" : "Albums").font(.system(size: 19, weight: .bold))
+                        Text(kind.isArtist ? "Artists" : "Albums").font(.scaled(size: 19, weight: .bold))
                         Spacer()
                         ArrangeControls(order: $order, options: SortOrder.options(for: kind.isArtist ? .artist : .album))
                     }
@@ -193,7 +193,7 @@ struct TagMenu: View {
         Button("Shuffle", systemImage: "shuffle") { Player.shared.play(tag, kind: kind, shuffled: true) }
         Divider()
         Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { Player.shared.queue(tag, kind: kind, next: true) }
-        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { Player.shared.queue(tag, kind: kind, next: false) }
+        Button("Add to Queue", systemImage: "text.append") { Player.shared.queue(tag, kind: kind, next: false) }
     }
 }
 

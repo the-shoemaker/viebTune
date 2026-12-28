@@ -1,0 +1,613 @@
+{
+ "albums": [
+  {
+   "title": "Gold on the Water",
+   "artist": "Tall Harbours",
+   "year": 2026,
+   "genre": "Indie Pop",
+   "songs": [
+    "Gold on the Water",
+    "Salt in My Shoes",
+    "Second Ferry",
+    "We Were Early",
+    "Harbour Lights Off",
+    "Slow Tide, Fast Car",
+    "The Good Towel",
+    "Sunburn",
+    "Pier Nine",
+    "Back Before Dark"
+   ]
+  },
+  {
+   "title": "Red Umbrella",
+   "artist": "Ines Marlow",
+   "year": 2025,
+   "genre": "Pop",
+   "songs": [
+    "Red Umbrella",
+    "Wrong Platform",
+    "Your Coat, My Keys",
+    "Eleven Percent",
+    "Puddles",
+    "Call Me When You Land",
+    "Corner Table",
+    "Say It in the Hallway",
+    "Neon Pharmacy",
+    "Dry by Morning"
+   ]
+  },
+  {
+   "title": "Bouquet for the Living",
+   "artist": "Oriel & Sons",
+   "year": 2020,
+   "genre": "Classical",
+   "songs": [
+    "Bouquet for the Living",
+    "Wide Awake at Four",
+    "Dancing Near the Fridge",
+    "Kitchen Radio",
+    "Handwriting",
+    "Borrowed Car",
+    "Postcard from Nowhere",
+    "Letters to the Landlord",
+    "Almost Home",
+    "Window Seat"
+   ]
+  },
+  {
+   "title": "Still Lake",
+   "artist": "Mount Kestrel",
+   "year": 2023,
+   "genre": "Ambient",
+   "songs": [
+    "Still Lake",
+    "First Frost",
+    "Mirror",
+    "No Wind",
+    "Slow Light",
+    "The Far Shore",
+    "Seven Below",
+    "Thaw"
+   ]
+  },
+  {
+   "title": "Lightning Horses",
+   "artist": "Lumen Park",
+   "year": 2023,
+   "genre": "Electronic",
+   "songs": [
+    "Lightning Horses",
+    "Tomorrow's Weather",
+    "Old Friends, New Phones",
+    "Hummingbird",
+    "Carousel",
+    "Orange Peel",
+    "Two Trains",
+    "Under the Overpass"
+   ]
+  },
+  {
+   "title": "Yellow Room",
+   "artist": "Karo Winters",
+   "year": 2025,
+   "genre": "Pop",
+   "songs": [
+    "Yellow Room",
+    "Counting Lampposts",
+    "Zigzag",
+    "Low Battery",
+    "Half a Moon",
+    "Evening Edition",
+    "Turn the Lights Down Slow",
+    "Open Windows",
+    "Late Checkout"
+   ]
+  },
+  {
+   "title": "Last Swim of the Year",
+   "artist": "Night Swimmers Club",
+   "year": 2026,
+   "genre": "Electronic",
+   "songs": [
+    "Last Swim of the Year",
+    "Tin Roof",
+    "Quiet Hours",
+    "Ghost Town Disco",
+    "Same Street, Other Side",
+    "First Bus",
+    "Overnight Bag",
+    "Nobody's Birthday",
+    "Wild Mint",
+    "Tell It Slowly"
+   ]
+  },
+  {
+   "title": "Long Shadows",
+   "artist": "Slow Cartography",
+   "year": 2024,
+   "genre": "Ambient",
+   "songs": [
+    "Long Shadows",
+    "Stay Until the Credits",
+    "Yesterday's Paper",
+    "Cherry Stones",
+    "The Long Way Round",
+    "Bridge Out",
+    "North of Here",
+    "Little Avalanche",
+    "A Room With No Clock",
+    "The Neighbour's Piano",
+    "Hold the Door"
+   ]
+  },
+  {
+   "title": "Walking Home Late",
+   "artist": "Vesper Motel",
+   "year": 2024,
+   "genre": "Indie Rock",
+   "songs": [
+    "Walking Home Late",
+    "Swim Out",
+    "Small Fires",
+    "Echo, Echo",
+    "The Last Good Lighter",
+    "Marble Stairs",
+    "Static Between Stations",
+    "Snow on the Speakers"
+   ]
+  },
+  {
+   "title": "Tiger Lily",
+   "artist": "Eastbound Choir",
+   "year": 2024,
+   "genre": "Soul",
+   "songs": [
+    "Tiger Lily",
+    "Sleep on the Drive",
+    "What the River Said",
+    "The Deep End",
+    "Paper Boats",
+    "Ten More Minutes",
+    "Someone Else's Summer",
+    "Birdsong at the Bus Stop",
+    "Copper Wire"
+   ]
+  },
+  {
+   "title": "One Guitar, No Map",
+   "artist": "Halden Ferry",
+   "year": 2022,
+   "genre": "Folk",
+   "songs": [
+    "One Guitar, No Map",
+    "Bright Side Down",
+    "Shoreline",
+    "Silver Spoon",
+    "Everything but the Rain",
+    "Blue Door",
+    "Dust and Honey",
+    "Loose Change",
+    "Leave a Little",
+    "Rooftop Garden"
+   ]
+  },
+  {
+   "title": "Fireworks at the Bridge",
+   "artist": "Lumen Park",
+   "year": 2020,
+   "genre": "Electronic",
+   "songs": [
+    "Fireworks at the Bridge",
+    "Matchbox",
+    "Velvet Curtain",
+    "Winter Coat",
+    "Wide Awake at Four",
+    "Dancing Near the Fridge",
+    "Kitchen Radio",
+    "Handwriting",
+    "Borrowed Car",
+    "Postcard from Nowhere",
+    "Letters to the Landlord"
+   ]
+  },
+  {
+   "title": "Blue Hour",
+   "artist": "Juno Appelhoff",
+   "year": 2024,
+   "genre": "Soul",
+   "songs": [
+    "Blue Hour",
+    "Almost Home",
+    "Window Seat",
+    "Tomorrow's Weather",
+    "Old Friends, New Phones",
+    "Hummingbird",
+    "Carousel",
+    "Orange Peel"
+   ]
+  },
+  {
+   "title": "Postcards from Mars",
+   "artist": "Fennimore",
+   "year": 2025,
+   "genre": "Indie Rock",
+   "songs": [
+    "Postcards from Mars",
+    "Two Trains",
+    "Under the Overpass",
+    "Counting Lampposts",
+    "Zigzag",
+    "Low Battery",
+    "Half a Moon",
+    "Evening Edition",
+    "Turn the Lights Down Slow"
+   ]
+  },
+  {
+   "title": "The Orchard Year",
+   "artist": "Eastbound Choir",
+   "year": 2021,
+   "genre": "Soul",
+   "songs": [
+    "The Orchard Year",
+    "Open Windows",
+    "Late Checkout",
+    "Tin Roof",
+    "Quiet Hours",
+    "Ghost Town Disco",
+    "Same Street, Other Side",
+    "First Bus",
+    "Overnight Bag",
+    "Nobody's Birthday"
+   ]
+  },
+  {
+   "title": "After the Rain",
+   "artist": "Ines Marlow",
+   "year": 2022,
+   "genre": "Pop",
+   "songs": [
+    "After the Rain",
+    "Wild Mint",
+    "Tell It Slowly",
+    "Stay Until the Credits",
+    "Yesterday's Paper",
+    "Cherry Stones",
+    "The Long Way Round",
+    "Bridge Out",
+    "North of Here",
+    "Little Avalanche",
+    "A Room With No Clock"
+   ]
+  },
+  {
+   "title": "Lamplight",
+   "artist": "Saltlake Radio",
+   "year": 2024,
+   "genre": "Jazz",
+   "songs": [
+    "Lamplight",
+    "The Neighbour's Piano",
+    "Hold the Door",
+    "Swim Out",
+    "Small Fires",
+    "Echo, Echo",
+    "The Last Good Lighter",
+    "Marble Stairs"
+   ]
+  },
+  {
+   "title": "Low Clouds",
+   "artist": "Mount Kestrel",
+   "year": 2019,
+   "genre": "Ambient",
+   "songs": [
+    "Low Clouds",
+    "Static Between Stations",
+    "Snow on the Speakers",
+    "Sleep on the Drive",
+    "What the River Said",
+    "The Deep End",
+    "Paper Boats",
+    "Ten More Minutes",
+    "Someone Else's Summer"
+   ]
+  },
+  {
+   "title": "Undertow",
+   "artist": "Tall Harbours",
+   "year": 2020,
+   "genre": "Indie Pop",
+   "songs": [
+    "Undertow",
+    "Birdsong at the Bus Stop",
+    "Copper Wire",
+    "Bright Side Down",
+    "Shoreline",
+    "Silver Spoon",
+    "Everything but the Rain",
+    "Blue Door",
+    "Dust and Honey",
+    "Loose Change"
+   ]
+  },
+  {
+   "title": "Rehearsal",
+   "artist": "Oriel & Sons",
+   "year": 2018,
+   "genre": "Classical",
+   "songs": [
+    "Rehearsal",
+    "Leave a Little",
+    "Rooftop Garden",
+    "Matchbox",
+    "Velvet Curtain",
+    "Winter Coat",
+    "Wide Awake at Four",
+    "Dancing Near the Fridge",
+    "Kitchen Radio",
+    "Handwriting",
+    "Borrowed Car"
+   ]
+  },
+  {
+   "title": "Footprints",
+   "artist": "Slow Cartography",
+   "year": 2021,
+   "genre": "Ambient",
+   "songs": [
+    "Footprints",
+    "Postcard from Nowhere",
+    "Letters to the Landlord",
+    "Almost Home",
+    "Window Seat",
+    "Tomorrow's Weather",
+    "Old Friends, New Phones",
+    "Hummingbird"
+   ]
+  },
+  {
+   "title": "Green Means Go",
+   "artist": "Vesper Motel",
+   "year": 2021,
+   "genre": "Indie Rock",
+   "songs": [
+    "Green Means Go",
+    "Carousel",
+    "Orange Peel",
+    "Two Trains",
+    "Under the Overpass",
+    "Counting Lampposts",
+    "Zigzag",
+    "Low Battery",
+    "Half a Moon"
+   ]
+  },
+  {
+   "title": "Moonlight, Rough Sea",
+   "artist": "Oriel & Sons",
+   "year": 2023,
+   "genre": "Classical",
+   "songs": [
+    "Moonlight, Rough Sea",
+    "Evening Edition",
+    "Turn the Lights Down Slow",
+    "Open Windows",
+    "Late Checkout",
+    "Tin Roof",
+    "Quiet Hours",
+    "Ghost Town Disco",
+    "Same Street, Other Side",
+    "First Bus"
+   ]
+  },
+  {
+   "title": "Jump First",
+   "artist": "Night Swimmers Club",
+   "year": 2022,
+   "genre": "Electronic",
+   "songs": [
+    "Jump First",
+    "Overnight Bag",
+    "Nobody's Birthday",
+    "Wild Mint",
+    "Tell It Slowly",
+    "Stay Until the Credits",
+    "Yesterday's Paper",
+    "Cherry Stones",
+    "The Long Way Round",
+    "Bridge Out",
+    "North of Here"
+   ]
+  },
+  {
+   "title": "Full Moon Ferry",
+   "artist": "Lumen Park",
+   "year": 2025,
+   "genre": "Electronic",
+   "songs": [
+    "Full Moon Ferry",
+    "Little Avalanche",
+    "A Room With No Clock",
+    "The Neighbour's Piano",
+    "Hold the Door",
+    "Swim Out",
+    "Small Fires",
+    "Echo, Echo"
+   ]
+  },
+  {
+   "title": "Northbound",
+   "artist": "Halden Ferry",
+   "year": 2018,
+   "genre": "Folk",
+   "songs": [
+    "Northbound",
+    "The Last Good Lighter",
+    "Marble Stairs",
+    "Static Between Stations",
+    "Snow on the Speakers",
+    "Sleep on the Drive",
+    "What the River Said",
+    "The Deep End",
+    "Paper Boats"
+   ]
+  },
+  {
+   "title": "Two Birds",
+   "artist": "Saltlake Radio",
+   "year": 2019,
+   "genre": "Jazz",
+   "songs": [
+    "Two Birds",
+    "Ten More Minutes",
+    "Someone Else's Summer",
+    "Birdsong at the Bus Stop",
+    "Copper Wire",
+    "Bright Side Down",
+    "Shoreline",
+    "Silver Spoon",
+    "Everything but the Rain",
+    "Blue Door"
+   ]
+  },
+  {
+   "title": "Everyone Went Home",
+   "artist": "Juno Appelhoff",
+   "year": 2021,
+   "genre": "Soul",
+   "songs": [
+    "Everyone Went Home",
+    "Dust and Honey",
+    "Loose Change",
+    "Leave a Little",
+    "Rooftop Garden",
+    "Matchbox",
+    "Velvet Curtain",
+    "Winter Coat",
+    "Wide Awake at Four",
+    "Dancing Near the Fridge",
+    "Kitchen Radio"
+   ]
+  },
+  {
+   "title": "Red Thread",
+   "artist": "Eastbound Choir",
+   "year": 2017,
+   "genre": "Soul",
+   "songs": [
+    "Red Thread",
+    "Handwriting",
+    "Borrowed Car",
+    "Postcard from Nowhere",
+    "Letters to the Landlord",
+    "Almost Home",
+    "Window Seat",
+    "Tomorrow's Weather"
+   ]
+  },
+  {
+   "title": "October Road",
+   "artist": "Halden Ferry",
+   "year": 2025,
+   "genre": "Folk",
+   "songs": [
+    "October Road",
+    "Old Friends, New Phones",
+    "Hummingbird",
+    "Carousel",
+    "Orange Peel",
+    "Two Trains",
+    "Under the Overpass",
+    "Counting Lampposts",
+    "Zigzag"
+   ]
+  },
+  {
+   "title": "Long Lunch",
+   "artist": "Saltlake Radio",
+   "year": 2022,
+   "genre": "Jazz",
+   "songs": [
+    "Long Lunch",
+    "Low Battery",
+    "Half a Moon",
+    "Evening Edition",
+    "Turn the Lights Down Slow",
+    "Open Windows",
+    "Late Checkout",
+    "Tin Roof",
+    "Quiet Hours",
+    "Ghost Town Disco"
+   ]
+  },
+  {
+   "title": "Loud Sea",
+   "artist": "Tall Harbours",
+   "year": 2017,
+   "genre": "Indie Pop",
+   "songs": [
+    "Loud Sea",
+    "Same Street, Other Side",
+    "First Bus",
+    "Overnight Bag",
+    "Nobody's Birthday",
+    "Wild Mint",
+    "Tell It Slowly",
+    "Stay Until the Credits",
+    "Yesterday's Paper",
+    "Cherry Stones",
+    "The Long Way Round"
+   ]
+  },
+  {
+   "title": "Carry Less",
+   "artist": "Karo Winters",
+   "year": 2023,
+   "genre": "Folk",
+   "songs": [
+    "Carry Less",
+    "Bridge Out",
+    "North of Here",
+    "Little Avalanche",
+    "A Room With No Clock",
+    "The Neighbour's Piano",
+    "Hold the Door",
+    "Swim Out"
+   ]
+  },
+  {
+   "title": "Open Until Three",
+   "artist": "Vesper Motel",
+   "year": 2017,
+   "genre": "Indie Rock",
+   "songs": [
+    "Open Until Three",
+    "Small Fires",
+    "Echo, Echo",
+    "The Last Good Lighter",
+    "Marble Stairs",
+    "Static Between Stations",
+    "Snow on the Speakers",
+    "Sleep on the Drive",
+    "What the River Said"
+   ]
+  }
+ ],
+ "artists": [
+  "Tall Harbours",
+  "Ines Marlow",
+  "Oriel & Sons",
+  "Mount Kestrel",
+  "Lumen Park",
+  "Karo Winters",
+  "Night Swimmers Club",
+  "Slow Cartography",
+  "Vesper Motel",
+  "Eastbound Choir",
+  "Halden Ferry",
+  "Juno Appelhoff",
+  "Fennimore",
+  "Saltlake Radio"
+ ]
+}

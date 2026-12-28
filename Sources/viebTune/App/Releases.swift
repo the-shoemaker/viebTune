@@ -17,17 +17,321 @@ struct Release: Identifiable {
     let groups: [Group]
     var id: String { version }
 
-    var date: String {
-        var place = Calendar(identifier: .gregorian)
-        place.timeZone = TimeZone(secondsFromGMT: 3600) ?? .current
-        let date = place.date(from: DateComponents(year: day.0, month: day.1, day: day.2, hour: time.0, minute: time.1)) ?? .now
-        return date.formatted(.dateTime.day().month(.wide).year().hour().minute())
-    }
     static var latest: Release { all[0] }
 
-    static let all = [
+    /// A headline or note in the reader's language. Only the newer versions have German ones, in Releases.strings.
+    static func told(_ text: String) -> String { Bundle.main.localizedString(forKey: text, value: text, table: "Releases") }
+
+    #if STORE
+    /// Without what the App Store's version doesn't have.
+    static let all: [Release] = every.compactMap { release in
+        let groups = release.groups.map { Group(kind: $0.kind, notes: $0.notes.filter { note in !["Lidarr", "equest", "NetEase"].contains { note.contains($0) } }) }.filter { !$0.notes.isEmpty }
+        return groups.isEmpty && release.version != every[0].version ? nil : Release(version: release.version, day: release.day, time: release.time, headline: release.headline.contains("equest") ? "Improvements" : release.headline, groups: groups)
+    }
+    #else
+    static var all: [Release] { every }
+    #endif
+
+    private static let every = [
+        Release(version: "1.6.0", day: (2026, 12, 28), time: (17, 59), headline: "Out in the open", groups: [
+            .init(kind: .new, notes: [
+                "viebTune for the Mac is on GitHub, free for everyone. From now on it can update itself: it asks once, and you can change that under About.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "People who open viebTune for the first time see the welcome again.",
+            ]),
+        ]),
+        Release(version: "1.5.31", day: (2026, 12, 28), time: (16, 37), headline: "Pin what you love", groups: [
+            .init(kind: .new, notes: [
+                "On the Mac, albums, artists and collections can be pinned to the sidebar: choose Pin to Sidebar in their menu. Drag them out to remove them.",
+                "Playlists in the sidebar show their picture.",
+            ]),
+            .init(kind: .better, notes: [
+                "The windows for adding songs to a playlist and for editing one are redesigned on the Mac, with a wide search field.",
+                "On iPhone, the buttons at the top lie behind an open album. Swipe it away and they’re simply there, and the cover flies back into its place.",
+                "On iPhone, the big player closes in one movement, without an empty stretch below the cover.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "The sort menu is there in every playlist, also with a single song in it.",
+                "On iPhone, a swipe back from the edge of the screen always counts. Now and then the album just stayed open.",
+            ]),
+        ]),
+        Release(version: "1.5.30", day: (2026, 12, 28), time: (15, 44), headline: "Back without waiting", groups: [
+            .init(kind: .better, notes: [
+                "On iPhone, the big player closes faster, and the song’s name travels along with the cover.",
+                "On iPhone, opening a page or starting music always feels the same under your finger, wherever you press.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "On iPhone, going back right after opening an album brings the buttons at the top back at once, and the next cover can be pressed. Until now, that took more than a second.",
+            ]),
+        ]),
+        Release(version: "1.5.29", day: (2026, 12, 28), time: (13, 19), headline: "A softer landing", groups: [
+            .init(kind: .better, notes: [
+                "On iPhone, the big player slows down gently and turns into the small one, instead of stopping short above it.",
+                "In What’s New on iPhone, All Requests is a button within reach of the thumb, and the list fades out behind it.",
+                "The turning record in About uses less power, and rests while you’re in another window.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "On iPhone, the cover flies straight to its place in the small player. It used to drift aside and lose its corner.",
+            ]),
+        ]),
+        Release(version: "1.5.28", day: (2026, 12, 28), time: (11, 0), headline: "Full screen without the grey bar", groups: [
+            .init(kind: .better, notes: [
+                "On iPhone, the settings look like the system’s own: plain cards on a grey page, without outlines.",
+                "The big turning record is back at the top of About.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "On the Mac, full screen had a grey bar across the top. Pages now run up to the edge, as they do in a window.",
+            ]),
+        ]),
+        Release(version: "1.5.27", day: (2026, 12, 28), time: (8, 46), headline: "Tidier lists", groups: [
+            .init(kind: .better, notes: [
+                "On iPhone, rows fade out softly under the title when you add songs or edit a playlist.",
+                "With very large text, long choices in the settings stay inside their card.",
+                "On the Mac, the open page always stays in sight in the sidebar of the settings.",
+            ]),
+        ]),
+        Release(version: "1.5.26", day: (2026, 12, 28), time: (8, 10), headline: "Now in German too", groups: [
+            .init(kind: .new, notes: [
+                "viebTune speaks German. It follows the language of your device, or the one you choose for the app in the system’s settings.",
+                "Settings and About look and work the same as in our other apps. Search finds every setting, in English and German.",
+                "Servers and Lidarr show at a glance whether they’re connected.",
+            ]),
+            .init(kind: .better, notes: [
+                "Dates and times are written the same way everywhere: 28.12.2026 and 14:05.",
+                "Adding songs to a playlist on iPhone, Add stays in sight while you search.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "On iPhone, Create in the question for a new playlist needed a second tap.",
+                "On iPhone, the buttons to add songs to a playlist and to edit it were cut off.",
+            ]),
+        ]),
+        Release(version: "1.5.25", day: (2026, 12, 28), time: (6, 33), headline: "Ratings everywhere, and a smoother way back", groups: [
+            .init(kind: .new, notes: [
+                "One switch turns ratings on or off for the whole app. On, you can rate, sort and filter songs, albums and artists, and find them all on their own page in the library.",
+                "Playlists have an editor: change the name and the order, take songs out, and search for songs to add. Adding something twice asks first.",
+                "Settings have a General page, and the Mac shows them in their own window.",
+                "Once in a while, the app can show a notice about an important update. You can turn that off under General.",
+            ]),
+            .init(kind: .better, notes: [
+                "Empty pages, a missing server and Offline Mode say what’s going on and what you can do about it.",
+                "On the Mac, downloads start at once, and wait for a server that’s away instead of giving up.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "On iPhone, the buttons at the top are back right after you swipe back from an album, and you can open the next one at once.",
+                "Wiping down the big player works every time, and it closes smoothly into the small one.",
+            ]),
+        ]),
+        Release(version: "1.5.24", day: (2026, 12, 28), time: (1, 32), headline: "Tidier requests", groups: [
+            .init(kind: .better, notes: [
+                "Request buttons are as wide as their cover and stay that way. They change smoothly from Request to Requested, and fill up while something downloads.",
+                "On iPhone, choosing an artist in the player closes it right away.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "Pressing the names of a song with several artists could open an empty bubble. The names are there at once now, and one that isn’t in your library leads straight to its search.",
+                "Request buttons under small covers no longer lie over each other.",
+                "Artists with a tall picture under Not in Your Library no longer push their name and button down.",
+            ]),
+        ]),
+        Release(version: "1.5.23", day: (2026, 12, 22), time: (12, 3), headline: "Cleaner on the way back", groups: [
+            .init(kind: .fixed, notes: [
+                "On the Mac, going back to Home left the page’s magnifying glass beside the bell for a moment. It now goes at once.",
+                "While the page before slid back in, a strip of the old one showed at the right edge.",
+            ]),
+        ]),
+        Release(version: "1.5.22", day: (2026, 12, 22), time: (11, 55), headline: "Swipe back", groups: [
+            .init(kind: .new, notes: [
+                "On the Mac, swipe right with two fingers on the trackpad to go back from a page, as in Safari. Over songs, the same swipe still adds to the queue.",
+            ]),
+            .init(kind: .better, notes: [
+                "On the Mac, Esc empties a search field and stays in it. Pressed again, it leaves the field.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "A swipe on a song that the system interrupts no longer adds the song to the queue.",
+            ]),
+        ]),
+        Release(version: "1.5.21", day: (2026, 12, 21), time: (19, 50), headline: "Settings you can find", groups: [
+            .init(kind: .new, notes: [
+                "Search in the settings. Type what you have in mind, like “dark mode”, “wifi” or “clear cache”: it knows other words for things and forgives typos. Opening a result leads to the setting and lights it up.",
+                "On the Mac, ⌘F puts the cursor in the field, the arrow keys go through the results and Return opens one.",
+            ]),
+        ]),
+        Release(version: "1.5.20", day: (2026, 12, 21), time: (15, 10), headline: "A tidier lock screen", groups: [
+            .init(kind: .better, notes: [
+                "On iPhone, the star on the lock screen is now off until you want it: Settings › Playback › Star on Lock Screen. When it’s off, nothing is in its place.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "Asked for by Siri or a car, shuffle and repeat now go to what was asked for instead of just the next setting.",
+            ]),
+        ]),
+        Release(version: "1.5.19", day: (2026, 12, 21), time: (12, 27), headline: "Changed your mind?", groups: [
+            .init(kind: .new, notes: [
+                "On the Mac, Escape while you drag something to sort it puts it smoothly back where it was: songs in the queue, entries in the sidebar and shelves in Customize Home.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "Hold a dragged song at the top or bottom of a long queue and the queue scrolls along.",
+            ]),
+        ]),
+        Release(version: "1.5.18", day: (2026, 12, 20), time: (18, 20), headline: "Calm covers", groups: [
+            .init(kind: .better, notes: [
+                "On the Mac, the ••• button is the last one in the play bar.",
+                "The speaker’s sound waves draw themselves out and back in, and are gone while it’s muted.",
+                "The volume glides when you change it with ⌘↑ and ⌘↓.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "Shelves shown as a grid, like Recently Added, stay still while the queue or lyrics open or the window changes its size. Covers that need another row glide there.",
+                "The slash of the muted speaker was much too thick in the play bar.",
+            ]),
+        ]),
+        Release(version: "1.5.17", day: (2026, 12, 20), time: (18, 10), headline: "A steadier speaker", groups: [
+            .init(kind: .better, notes: [
+                "On the Mac, the speaker stays still when the volume changes: its waves light up and dim, and a slash is drawn across it when you mute.",
+            ]),
+        ]),
+        Release(version: "1.5.16", day: (2026, 12, 20), time: (17, 14), headline: "Search ready sooner", groups: [
+            .init(kind: .better, notes: [
+                "After the app opens, searching through all your songs is ready about four times sooner, and it costs the battery less. It finds exactly what it found before.",
+            ]),
+        ]),
+        Release(version: "1.5.15", day: (2026, 12, 20), time: (17, 2), headline: "Quicker off the mark", groups: [
+            .init(kind: .better, notes: [
+                "The app opens a little quicker: the sound system wakes up in the background instead of holding up the window.",
+                "The first search in a large library doesn’t wait: what it searches through is prepared as soon as your library is in.",
+                "Going back to Albums or Artists finds them sorted already.",
+            ]),
+        ]),
+        Release(version: "1.5.14", day: (2026, 12, 20), time: (14, 55), headline: "Frosted after quick switches", groups: [
+            .init(kind: .fixed, notes: [
+                "On iPhone, switching quickly between Albums and Artists in Genres, Moods and Styles no longer leaves the tiles under the switch unblurred.",
+            ]),
+        ]),
+        Release(version: "1.5.13", day: (2026, 12, 20), time: (14, 47), headline: "The queue edge, in between", groups: [
+            .init(kind: .better, notes: [
+                "On iPhone, songs are gone again under most of Queue and History, and fade in just under its lower edge.",
+            ]),
+        ]),
+        Release(version: "1.5.12", day: (2026, 12, 20), time: (14, 39), headline: "A softer queue edge", groups: [
+            .init(kind: .better, notes: [
+                "On iPhone, songs in the queue and history fade out slowly as they scroll up under Queue and History, instead of being cut off right below it.",
+            ]),
+        ]),
+        Release(version: "1.5.11", day: (2026, 12, 20), time: (14, 30), headline: "Room beside the speaker", groups: [
+            .init(kind: .fixed, notes: [
+                "Beside the big lyrics, the volume slider no longer touches the speaker’s circle.",
+            ]),
+        ]),
+        Release(version: "1.5.10", day: (2026, 12, 20), time: (14, 26), headline: "An honest empty Home", groups: [
+            .init(kind: .better, notes: [
+                "When Home has nothing to show it says why: your server can’t be reached, you’re offline, your library is empty, or your shelves find nothing.",
+                "Offline, it offers to try again or to go online. The page sits in the middle and looks the part.",
+            ]),
+        ]),
+        Release(version: "1.5.9", day: (2026, 12, 20), time: (14, 8), headline: "A clean mute button", groups: [
+            .init(kind: .fixed, notes: [
+                "The speaker beside the volume slider no longer sits in a grey disc.",
+            ]),
+        ]),
+        Release(version: "1.5.8", day: (2026, 12, 20), time: (14, 0), headline: "Smooth mute", groups: [
+            .init(kind: .fixed, notes: [
+                "Muting right after moving the volume slider glides down like any other time, instead of jumping.",
+                "In What’s New, a long list no longer runs under All Requests at the bottom.",
+            ]),
+        ]),
+        Release(version: "1.5.7", day: (2026, 12, 20), time: (13, 52), headline: "The bell, as in GlassFin", groups: [
+            .init(kind: .better, notes: [
+                "The bell works as in GlassFin: on the Mac it’s a glass button in the toolbar on Home, its dot turns red when something is new and goes as soon as you open it, and what’s new keeps its dot in the list while it’s open.",
+                "What’s New is tidier, with All Requests at the bottom.",
+            ]),
+        ]),
+        Release(version: "1.5.6", day: (2026, 12, 20), time: (13, 35), headline: "Clear what’s new", groups: [
+            .init(kind: .new, notes: [
+                "What’s New has a Clear button: what’s there now goes, so whatever shows up afterwards is what changed. The bell gets its red dot again as soon as something does.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "Quiet buttons like Show All Requests, Clear All and Search Again no longer look greyed out.",
+                "Release times are when a version was installed, never a few minutes ahead.",
+            ]),
+        ]),
+        Release(version: "1.5.5", day: (2026, 12, 20), time: (13, 31), headline: "All there at the end", groups: [
+            .init(kind: .better, notes: [
+                "Customize Home is liquid glass, the same size as in GlassFin, and no longer half faded out when you’ve scrolled all the way down.",
+            ]),
+        ]),
+        Release(version: "1.5.4", day: (2026, 12, 20), time: (12, 53), headline: "Autoplay that stays on course", groups: [
+            .init(kind: .better, notes: [
+                "Autoplay goes by the last few songs someone chose, never by its own picks, so it doesn’t drift further and further away. When you add something new, what it had waiting is chosen again.",
+                "In the queue, Autoplay is only a heading while it’s on, with its songs under it. It’s switched in the queue’s menu, and the heading comes and goes together with its songs.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "Rows of covers on Home no longer lose covers while the queue or lyrics panel opens and closes on the Mac.",
+            ]),
+        ]),
+        Release(version: "1.5.3", day: (2026, 12, 20), time: (12, 40), headline: "Swipe to play next", groups: [
+            .init(kind: .better, notes: [
+                "Swiping a song to the left plays it next, to the right adds it to the end of the queue, in History too. Downloads are in the menu.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "In the queue on iPhone, the swipe buttons keep the same distance from the edge as everywhere else, and Remove from Queue shows the same minus as in the menu.",
+            ]),
+        ]),
+        Release(version: "1.5.2", day: (2026, 12, 20), time: (12, 34), headline: "The whole album, song first", groups: [
+            .init(kind: .new, notes: [
+                "Download in a song’s menu can also take its whole album or everything by the artist, and an album’s menu its artist. The song or album you started from comes first.",
+                "Requests are split into Downloading, Looking For and In Library, instead of one long list. What has arrived opens with a tap, and Clear All empties that part.",
+                "On iPhone, Search has the gear too, and its large title moves up into the bar as you scroll, while the search field stays at the top.",
+            ]),
+            .init(kind: .better, notes: [
+                "On iPhone, the bell and the gear are one piece of glass that stays in place from tab to tab. On Home the bell grows out of it.",
+                "Switching lyrics between left and centered snaps across instead of drifting.",
+                "Find in a page grows only to the left, its right end staying where it is.",
+                "Under the Queue and History switch, and under Albums and Artists in genres, the list no longer shows through.",
+                "Customize Home at the bottom of Home is liquid glass on iPhone.",
+                "Greyed-out buttons with a red trash can, like Clear Up Next on an empty queue, grey out their icon too.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "On iPhone, switching between lyrics and the queue no longer makes the album year blink in and out under the title.",
+                "On iPhone, the bell no longer has a second background, and the gear no longer jumps when you switch to Library.",
+            ]),
+        ]),
+        Release(version: "1.5.1", day: (2026, 12, 19), time: (17, 28), headline: "Questions where you tap", groups: [
+            .init(kind: .fixed, notes: [
+                "On iPhone, asking whether to request all of an artist's albums now comes out of the Request button you tapped, not the middle of the screen.",
+                "On iPhone, the Lidarr part of Settings no longer has a big empty space under the status.",
+            ]),
+        ]),
+        Release(version: "1.5.0", day: (2026, 12, 19), time: (17, 5), headline: "Follow your requests", groups: [
+            .init(kind: .new, notes: [
+                "A Requests page in the sidebar (on iPhone under Library) shows what's downloading, what you asked for, what Lidarr is still looking for, and what has arrived. Ask Lidarr to search again from there.",
+                "A bell at the top of Home shows your latest requests and what was added to your library in the last two weeks. A red dot means something new. When a request arrives in your library, you get a notification.",
+                "Lidarr behind Cloudflare Access can also use a service token instead of signing in with the browser.",
+            ]),
+            .init(kind: .better, notes: [
+                "Setting up Lidarr is clearer: one field each for address and API key, a Paste button, and plain messages when something is wrong.",
+                "The sign-in browser shows the page's address and how far it has loaded, with Reload and Cancel. Sign-in pages that open a second window now work.",
+                "On the Mac, the volume in the play bar is only a speaker now. Click it for the slider.",
+                "Covers of albums not in your library load reliably.",
+            ]),
+            .init(kind: .fixed, notes: ["Signing in to Lidarr on iPhone works: the sign-in page now sees a normal Safari."]),
+        ]),
+        Release(version: "1.4.2", day: (2026, 12, 19), time: (16, 25), headline: "Cover and names in line", groups: [
+            .init(kind: .better, notes: ["In the play bar, the cover sits a little further in and is a touch bigger. Song, artist and album fit beside it without reaching past it."]),
+        ]),
+        Release(version: "1.4.1", day: (2026, 12, 19), time: (16, 16), headline: "A new play bar", groups: [
+            .init(kind: .new, notes: ["Lidarr behind Cloudflare Access works: viebTune opens a small browser window to sign in, keeps the pass, and asks again when it runs out."]),
+            .init(kind: .better, notes: ["On the Mac, the play bar shows the cover on the left with song, artist and album with year beneath each other. The controls sit in the middle, above the timeline."]),
+        ]),
+        Release(version: "1.4.0", day: (2026, 12, 19), time: (16, 2), headline: "Ask for what's missing", groups: [
+            .init(kind: .new, notes: [
+                "Connect Lidarr under Settings › Requests. Search then also shows albums and artists that aren't on your server yet, and you can request them with one click.",
+                "Each request shows how far it is: requested, downloading with its percentage, and coming soon once it's downloaded and waiting for your server.",
+            ]),
+            .init(kind: .better, notes: ["Customize Home moved to the end of the Home page, as a plain button."]),
+        ]),
+        Release(version: "1.3.1", day: (2026, 12, 19), time: (15, 36), headline: "Straight to where you click", groups: [
+            .init(kind: .fixed, notes: ["Clicking or dragging in the play bar's timeline goes straight there and stays. It used to jump back for a moment first. The times beside it follow along while you hold."]),
+        ]),
         Release(version: "1.3.0", day: (2026, 12, 19), time: (11, 45), headline: "Now called viebTune", groups: [
-            .init(kind: .new, notes: ["viebOmatics is now viebTune. You stay signed in, and your downloads, history and settings are all still there."]),
+            .init(kind: .new, notes: ["The app has a new name: viebTune. You stay signed in, and your downloads, history and settings are all still there."]),
         ]),
         Release(version: "1.2.3", day: (2026, 12, 17), time: (23, 41), headline: "Quick to hold again", groups: [
             .init(kind: .fixed, notes: ["Held buttons open their bubble as quickly as before, a little quicker even. Sliding onto it and letting go still chooses it.", "“Not synced” above lyrics without timing is readable again. It was lost in the fade at the top."]),

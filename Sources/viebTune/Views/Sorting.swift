@@ -31,12 +31,12 @@ struct Sorting: RawRepresentable, Hashable {
     /// Which way round it is, in words.
     func direction(_ reversed: Bool) -> String {
         switch order {
-        case .title, .artist, .album: reversed ? "Z to A" : "A to Z"
-        case .year, .oldest, .added, .played: reversed ? "Oldest First" : "Newest First"
-        case .plays: reversed ? "Least First" : "Most First"
-        case .rating, .quality: reversed ? "Lowest First" : "Highest First"
-        case .length: reversed ? "Longest First" : "Shortest First"
-        case .random: "New Every Time"
+        case .title, .artist, .album: reversed ? say("Z to A") : say("A to Z")
+        case .year, .oldest, .added, .played: reversed ? say("Oldest First") : say("Newest First")
+        case .plays: reversed ? say("Least First") : say("Most First")
+        case .rating, .quality: reversed ? say("Lowest First") : say("Highest First")
+        case .length: reversed ? say("Longest First") : say("Shortest First")
+        case .random: say("New Every Time")
         case .own: ""
         }
     }
@@ -46,10 +46,10 @@ extension SortOrder {
     /// Short, as the direction is told apart.
     var name: String {
         switch self {
-        case .year, .oldest: "Release Date"
-        case .added: "Date Added"
-        case .played: "Last Played"
-        case .plays: "Plays"
+        case .year, .oldest: say("Release Date")
+        case .added: say("Date Added")
+        case .played: say("Last Played")
+        case .plays: say("Plays")
         default: title
         }
     }
@@ -70,16 +70,18 @@ extension SortOrder {
     @MainActor func detail(_ item: Item) -> String? {
         switch self {
         case .plays: playCount(item.plays ?? 0)
-        case .played: item.lastViewedAt.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? "Never played"
-        case .added: item.addedAt.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(date: .abbreviated, time: .omitted) }
+        case .played: item.lastViewedAt.map { Date(timeIntervalSince1970: TimeInterval($0)).formatted(.relative(presentation: .named)) } ?? say("Never played")
+        case .added: item.addedAt.map { PartDate.day(Date(timeIntervalSince1970: TimeInterval($0))) }
         case .year, .oldest: item.year.map(String.init)
         case .quality: AlbumQuality.label(item)
+        case .rating where Rating.isOn:
+            { let stars = LibraryStore.shared.stars(item); return LibraryStore.shared.usesHearts(item) ? (stars > 0 ? say("Favorite") : "") : stars > 0 ? "★ \(Rating.text(stars))" : say("Not rated") }()
         default: nil
         }
     }
 }
 
-func playCount(_ n: Int) -> String { n == 1 ? "1 play" : "\(n.formatted()) plays" }
+func playCount(_ n: Int) -> String { n == 1 ? say("1 play") : say("\(n.formatted()) plays") }
 
 /// What stands under the artist: what it's sorted by or how often it was played, after the year. Nil if there's never anything like that here,
 /// empty if only this one has nothing to tell, so neighbours stay on one line.
@@ -93,16 +95,16 @@ func playCount(_ n: Int) -> String { n == 1 ? "1 play" : "\(n.formatted()) plays
 }
 
 /// A fact in a column at the right of a list. How often something was played lines up between the number and the word:
-/// "plays" begins at the same place in every row, whether it's "1 play" or "12 plays".
+/// "plays" begins at the same place in every row, whether it's "1 play" or "12 plays". In German it's "1 Wiedergabe" and "12 Wiedergaben".
 struct ColumnFact: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        let parts = text.split(separator: " ")
+        let parts = text.split(separator: " "), words = [playCount(1), playCount(2)].compactMap { $0.split(separator: " ").last }
         HStack(spacing: 0) {
-            if parts.count == 2, parts[1] == "play" || parts[1] == "plays" {
+            if parts.count == 2, words.contains(parts[1]) {
                 Text(parts[0] + " ")
-                Text("plays").hidden().overlay(alignment: .leading) { Text(parts[1]).fixedSize() }
+                Text(words[1]).hidden().overlay(alignment: .leading) { Text(parts[1]).fixedSize() }
             } else { Text(text) }
         }
         .monospacedDigit().lineLimit(1).accessibilityElement().accessibilityLabel(text)
@@ -162,7 +164,7 @@ struct SortMenu<More: View>: View {
 
     var body: some View {
         Menu {
-            ForEach(options) { order in
+            ForEach(SortOrder.allowed(options)) { order in
                 let on = sorting.order == order
                 Toggle(isOn: Binding(get: { on }, set: { _ in Haptics.tick(); withAnimation(.smooth(duration: 0.3)) { sorting.press(order) } })) {
                     Text(order.name)

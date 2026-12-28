@@ -15,9 +15,9 @@ enum SyncMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .word: "By Word"
-        case .line: "By Line"
-        case .off: "Not Synced"
+        case .word: say("By Word")
+        case .line: say("By Line")
+        case .off: say("Not Synced")
         }
     }
 }
@@ -25,13 +25,13 @@ enum SyncMode: String, CaseIterable, Identifiable {
 enum DisplayMode: String, CaseIterable, Identifiable {
     case scroll, karaoke
     var id: String { rawValue }
-    var title: String { self == .scroll ? "Scroll" : "Karaoke" }
+    var title: String { self == .scroll ? say("Scroll") : say("Karaoke") }
 }
 
 enum LyricsAlignment: String, CaseIterable, Identifiable {
     case leading, center
     var id: String { rawValue }
-    var title: String { self == .leading ? "Left" : "Centered" }
+    var title: String { self == .leading ? say("Left") : say("Centered") }
 }
 
 @MainActor
@@ -40,6 +40,8 @@ final class LyricsSettings: ObservableObject {
     private let defaults = UserDefaults.standard
     /// Everything glides to another size or side.
     static let motion = Animation.smooth(duration: 0.5)
+    /// Left or centered: quick off the mark and settling with a small give, so the words snap across rather than drift.
+    static let swing = Animation.spring(response: 0.32, dampingFraction: 0.74)
 
     @Published var syncMode: SyncMode { didSet { defaults.set(syncMode.rawValue, forKey: "lyricsSync") } }
     @Published var displayMode: DisplayMode { didSet { defaults.set(displayMode.rawValue, forKey: "lyricsDisplay") } }
@@ -82,7 +84,7 @@ final class LyricsWindowState: ObservableObject {
     }
 }
 
-enum LyricsState: Equatable { case nothingPlaying, loading, found, notFound }
+enum LyricsState: Equatable { case nothingPlaying, loading, found, notFound, off }
 
 /// The current song's lyrics and where we are in them.
 @MainActor
@@ -166,8 +168,8 @@ final class LyricsSession: ObservableObject {
         offset = TrackMemory.shared.offset(for: track)
         hasLocalFile = TrackMemory.shared.hasLocalLyrics(for: track)
         if let local = TrackMemory.shared.localLyrics(for: track) { show(local); return }
-        if AppInfo.isDemo, let path = ProcessInfo.processInfo.environment["VIEBTUNE_LYRICS"], track.title == "Neon Tides",
-           let text = try? String(contentsOfFile: path, encoding: .utf8), let parsed = LyricsParser.parse(text, duration: nil) { show(parsed); return }
+        if AppInfo.isDemo, let path = AppInfo.env["VIEBTUNE_LYRICS"],
+           let text = try? String(contentsOfFile: path, encoding: .utf8), text.contains("[ti:\(track.title)]"), let parsed = LyricsParser.parse(text, duration: nil) { show(parsed); return }
         state = .loading
         lookup = Task {
             // Skipping quickly through songs shouldn't search for each of them.
@@ -179,6 +181,7 @@ final class LyricsSession: ObservableObject {
                 let found = await LyricsProvider.shared.lyrics(for: track, bypassCache: bypassCache || attempt > 0)
                 guard !Task.isCancelled else { return }
                 if let found { show(found); return }
+                guard LyricsProvider.isOn else { state = .off; return }
                 if state != .notFound { state = .notFound }
             }
         }
@@ -190,6 +193,10 @@ final class LyricsSession: ObservableObject {
         state = .found
         updateActiveRow()
     }
+
+    /// Looking them up online was switched on or off.
+    func settingChanged() { if track != nil, lyrics == nil { load() } }
+    func turnOn() { UserDefaults.standard.set(true, forKey: LyricsProvider.setting); settingChanged() }
 
     func retry() {
         guard let track else { return }
@@ -268,8 +275,8 @@ final class LyricsSession: ObservableObject {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText, .xml, .text] + Self.fileExtensions.compactMap { UTType(filenameExtension: $0) }
         panel.allowsOtherFileTypes = true
-        panel.message = "Choose lyrics for “\(track.title)”"
-        panel.prompt = "Use Lyrics"
+        panel.message = say("Choose lyrics for “\(track.title)”")
+        panel.prompt = say("Use Lyrics")
         if panel.runModal() == .OK, let url = panel.url { use(url) }
         #endif
     }
@@ -283,7 +290,7 @@ final class LyricsSession: ObservableObject {
             following = true
             show(imported)
         } catch {
-            LibraryStore.shared.notice = "That file has no lyrics in a known format (LRC, TTML, SRT or text)."
+            LibraryStore.shared.notice = say("That file has no lyrics in a known format (LRC, TTML, SRT or text).")
         }
     }
 
@@ -296,7 +303,7 @@ final class LyricsSession: ObservableObject {
         panel.nameFieldStringValue = name.replacingOccurrences(of: "/", with: "-") + "." + file.fileExtension
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { try file.text.write(to: url, atomically: true, encoding: .utf8) }
-        catch { LibraryStore.shared.notice = "The lyrics couldn’t be saved there." }
+        catch { LibraryStore.shared.notice = say("The lyrics couldn’t be saved there.") }
     }
     #endif
 

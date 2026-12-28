@@ -88,7 +88,7 @@ struct Stage: View {
 
     private func title(_ alignment: HorizontalAlignment) -> some View {
         Melting(key: player.track?.id, alignment: alignment == .center ? .center : .leading) { VStack(alignment: alignment, spacing: 3) {
-            LinkText(player.track?.title ?? "Not Playing") { if let track = player.track { nav.open(track) } }.font(.system(size: 19, weight: .bold))
+            LinkText(player.track?.title ?? say("Not Playing")) { if let track = player.track { nav.open(track) } }.font(.system(size: 19, weight: .bold))
             if let track = player.track {
                 CreditLine(track: track)
                 .font(.system(size: 14)).foregroundStyle(.white.opacity(0.65))
@@ -105,7 +105,7 @@ struct Stage: View {
         // From edge to edge of the scrubber above; the round buttons stick out so that their symbols line up.
         HStack(spacing: 6) {
             KaraokeButton()
-            TransportButton(symbol: "list.bullet", label: "Queue", size: 14, active: nav.panel == .queue, raised: true) { nav.toggleQueue() }
+            TransportButton(symbol: "list.bullet", label: say("Queue"), size: 14, active: nav.panel == .queue, raised: true) { nav.toggleQueue() }
             PlayingMenu(size: 14)
             Spacer(minLength: 12)
             Volume(room: slider ? 1 : 0, tint: .white, width: 110)

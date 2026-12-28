@@ -136,11 +136,15 @@ final class Player {
 
     /// Songs you queued yourself stay in line when you start something else.
     func play(_ tracks: [Item], startingAt start: Int? = nil, shuffled: Bool? = nil, context: String? = nil, title: String? = nil) {
+        Haptics.tap()
+        begin(tracks, startingAt: start, shuffled: shuffled, context: context, title: title)
+    }
+    private func begin(_ tracks: [Item], startingAt start: Int? = nil, shuffled: Bool? = nil, context: String? = nil, title: String? = nil) {
         let playable = tracks.filter { $0.part != nil }
-        guard !playable.isEmpty else { LibraryStore.shared.notice = "There’s nothing to play here."; return }
+        guard !playable.isEmpty else { LibraryStore.shared.notice = say("There’s nothing to play here."); return }
         let wanted = start.flatMap { tracks.indices.contains($0) ? tracks[$0] : nil }
         guard wanted.map(isAvailable) ?? playable.contains(where: isAvailable) else {
-            LibraryStore.shared.notice = "You’re offline. Only downloaded songs can play."
+            LibraryStore.shared.notice = say("You’re offline. Only downloaded songs can play.")
             return
         }
         let mine = upcoming(.user)
@@ -171,10 +175,11 @@ final class Player {
 
     /// Loads the songs of an album, artist, playlist… and plays them.
     func play(_ item: Item, shuffled: Bool = false) {
+        Haptics.tap() // When it's pressed, not when the songs have arrived.
         Task {
             do {
                 let tracks = try await LibraryStore.shared.tracks(for: item)
-                play(tracks, shuffled: shuffled, context: item.ratingKey, title: item.title)
+                begin(tracks, shuffled: shuffled, context: item.ratingKey, title: item.title)
             } catch { LibraryStore.shared.notice = error.localizedDescription }
         }
     }
@@ -183,16 +188,27 @@ final class Player {
     enum Again: String, CaseIterable, Identifiable {
         case restart, open, toggle
         var id: String { rawValue }
-        var title: String { switch self { case .restart: "Starts It Over"; case .open: "Opens the Player"; case .toggle: "Pauses and Resumes" } }
+        var title: String { switch self { case .restart: say("Starts It Over"); case .open: say("Opens the Player"); case .toggle: say("Pauses and Resumes") } }
     }
 
-    /// The lock screen has room for one more button. From other apps than Apple's, iOS only shows this one there, not shuffle or repeat.
+    #if os(iOS)
+    private var star: Any?
+    #endif
+    /// The lock screen has room for one more button. iOS shows a star there, but nothing for shuffle or repeat (tried on iOS 27).
     func updateLockButton() {
         #if os(iOS)
         let like = MPRemoteCommandCenter.shared().likeCommand
-        like.isEnabled = AppInfo.showsNowPlaying && UserDefaults.standard.object(forKey: "lockFavorite") as? Bool ?? true
-        like.localizedTitle = "Favorite"
-        like.localizedShortTitle = "Favorite"
+        let wanted = AppInfo.showsNowPlaying && Extras.shared.ratings && UserDefaults.standard.bool(forKey: "lockFavorite")
+        // Without anyone listening the button is gone. Only switched off, iOS may leave a star there that does nothing.
+        if wanted, star == nil {
+            star = like.addTarget { [weak self] _ in
+                MainActor.assumeIsolated { self?.favoriteFromLockScreen() }
+                return .success
+            }
+        } else if !wanted, let old = star { like.removeTarget(old); star = nil }
+        like.isEnabled = wanted
+        like.localizedTitle = say("Favorite")
+        like.localizedShortTitle = say("Favorite")
         like.isActive = track.map { LibraryStore.shared.stars($0) >= 5 } ?? false
         let c = MPRemoteCommandCenter.shared()
         c.changeShuffleModeCommand.currentShuffleType = shuffle ? .items : .off
@@ -203,12 +219,13 @@ final class Player {
     /// True if the song was playing already and the setting took care of it.
     func pressedAgain(_ song: Item) -> Bool {
         guard track?.ratingKey == song.ratingKey, let what = UserDefaults.standard.string(forKey: "pressedAgain").flatMap(Again.init), what != .restart else { return false }
+        Haptics.tap()
         if what == .toggle { toggle() } else { if !isPlaying { toggle() }; Navigator.shared.showStage(true) }
         return true
     }
 
     /// A genre, mood or style: whatever is in it, up to an afternoon's worth.
-    func play(_ tag: Tag, kind: TagKind, shuffled: Bool) { Task { let tracks = await tagTracks(tag, kind: kind, shuffled: shuffled); if !tracks.isEmpty { play(tracks, shuffled: shuffled, title: tag.title) } } }
+    func play(_ tag: Tag, kind: TagKind, shuffled: Bool) { Haptics.tap(); Task { let tracks = await tagTracks(tag, kind: kind, shuffled: shuffled); if !tracks.isEmpty { begin(tracks, shuffled: shuffled, title: tag.title) } } }
     func queue(_ tag: Tag, kind: TagKind, next: Bool) { Task { let tracks = await tagTracks(tag, kind: kind, shuffled: true); if !tracks.isEmpty { next ? playNext(tracks) : addToQueue(tracks) } } }
 
     private func tagTracks(_ tag: Tag, kind: TagKind, shuffled: Bool) async -> [Item] {
@@ -223,7 +240,7 @@ final class Player {
                 return await group.reduce(into: [Int: [Item]]()) { $0[$1.0] = $1.1 }
             }
             let tracks = some.indices.flatMap { lists[$0] ?? [] }
-            if tracks.isEmpty { store.notice = "There’s nothing to play here." }
+            if tracks.isEmpty { store.notice = say("There’s nothing to play here.") }
             return shuffled ? Array(tracks.shuffled().prefix(500)) : tracks
         } catch { store.notice = error.localizedDescription; return [] }
     }
@@ -238,12 +255,17 @@ final class Player {
     private func insert(_ tracks: [Item], first: Bool) {
         let entries = tracks.filter { $0.part != nil }.map { Entry(track: $0, from: .user) }
         guard !entries.isEmpty else { return }
+        // Without a connection, only what's downloaded can be played at all.
+        guard entries.contains(where: { isAvailable($0.track) }) else {
+            LibraryStore.shared.notice = entries.count == 1 ? say("You’re offline, and “\(entries[0].track.title)” isn’t downloaded.") : say("You’re offline, and none of these songs are downloaded.")
+            return
+        }
         guard index != nil else { play(tracks); return }
         let mine = upcoming(.user)
         setUpcoming((first ? entries + mine : mine + entries) + upcoming.filter { $0.source != .user })
         let what = entries.count == 1 ? "“\(entries[0].track.title)”" : songs(entries.count)
         Haptics.drop()
-        LibraryStore.shared.notice = first ? "\(what) will play next" : "Added \(what) to the queue"
+        LibraryStore.shared.notice = first ? say("\(what) will play next") : say("Added \(what) to the queue")
     }
 
     /// Replaces what comes after the current song. Your picks always go first, autoplay last.
@@ -341,6 +363,7 @@ final class Player {
 
     /// Plays a song from the history right away, then carries on with the queue.
     func replay(_ entry: Entry) {
+        Haptics.tap()
         guard let index else { play([entry.track]); return }
         remember()
         queue.insert(Entry(track: entry.track, from: .user), at: index + 1)
@@ -348,8 +371,8 @@ final class Player {
     }
 
     func clear() {
+        reportEnd(at: position)
         audio.stop()
-        report("stopped")
         queue = []; index = nil; isPlaying = false; isWaiting = false; loaded = false; resumeAt = 0; contextID = nil; contextTitle = nil; history = []; past = []; played = []; session = []; undoable = nil
         Preloader.shared.update([], connectionIsIdle: { false })
         stateChanged()
@@ -420,12 +443,13 @@ final class Player {
         self.lostAt = nil
         if let index { go(to: index, at: position) }
     }
-    @ObservationIgnored private var lostAt: Date?
+    @ObservationIgnored private var lostAt: Date? { didSet { if lostAt == nil { letGo?.cancel(); letGo = nil } } }
+    @ObservationIgnored private var letGo: Task<Void, Never>?
 
     /// Nothing comes in any more: rather the next song that's here than silence.
     private func skipToAvailable() {
         guard isPlaying, let index, let current, !isAvailable(current.track), let next = queue.indices.dropFirst(index + 1).first(where: { isAvailable(queue[$0].track) }) else { return }
-        LibraryStore.shared.notice = "No connection. Going on with what’s downloaded."
+        LibraryStore.shared.notice = say("No connection. Going on with what’s downloaded.")
         go(to: next)
     }
 
@@ -475,14 +499,20 @@ final class Player {
 
     private func go(to i: Int, at seconds: Double = 0, play: Bool = true) {
         guard queue.indices.contains(i) else { return }
-        let changes = i != index
+        let changes = i != index, seenPosition = position
         // Another song was chosen in the middle of a fade-out.
         if changes, fading == .falling { endFade() }
         fullVolume()
         index = i
         duration = queue[i].track.seconds
         resumeAt = seconds
-        guard let item = audioItem(queue[i]) else { isPlaying = false; loaded = false; stateChanged(); return }
+        if changes { reportEnd(at: seenPosition) }
+        guard let item = audioItem(queue[i]) else {
+            // Nobody knows how to get at it: the song before mustn't go on under this one's name.
+            audio.stop(); isPlaying = false; loaded = false
+            LibraryStore.shared.notice = say("“\(queue[i].track.title)” isn’t on any of your servers.")
+            stateChanged(); return
+        }
         audio.load(item, at: seconds, play: play, next: nextEntry.flatMap(audioItem))
         loaded = true
         isPlaying = play
@@ -559,13 +589,17 @@ final class Player {
 
     func resume() {
         guard let index else { return }
+        lostAt = nil
+        interrupted = false
         fullVolume()
         if loaded { audio.resume(); isPlaying = true; stateChanged(); report("playing") }
         else { go(to: index, at: resumeAt) }
     }
 
     func pause() {
-        lostAt = nil
+        // Stopped by hand while the connection was gone: then it isn't to start on its own later.
+        if lostAt != nil { lostAt = nil; audio.pause() }
+        interrupted = false
         guard isPlaying else { return }
         endFade()
         audio.pause()
@@ -640,7 +674,7 @@ final class Player {
         guard let item = audioItem(entry) else { return }
         if fading == .falling { endFade(); fullVolume() }
         Haptics.drop()
-        LibraryStore.shared.notice = "Mixing into “\(entry.track.title)”"
+        LibraryStore.shared.notice = say("Mixing into “\(entry.track.title)”")
         audio.blend(into: item) { [weak self] in
             // Too little to work with, or it didn't load in time.
             guard let self, let i = self.queue.firstIndex(where: { $0.id == entry.id }), i != self.index else { return }
@@ -670,8 +704,8 @@ final class Player {
     func skip(by seconds: Double) { seek(to: position + seconds) }
 
     private func stopAtEnd() {
+        reportEnd(at: position)
         audio.stop()
-        report("stopped")
         loaded = false
         isPlaying = false
         resumeAt = 0
@@ -779,8 +813,41 @@ final class Player {
         setUpcoming(upcoming.filter { $0.source != .autoplay })
     }
 
+    /// What autoplay goes by: the last few songs someone chose, played or still to come. Never its own, or each pick would lead a little further
+    /// from where you started. Newest last.
+    private var autoplaySeeds: [Item] {
+        var seen = Set<String>(), seeds: [Item] = []
+        for entry in (history + queue).reversed() where entry.source != .autoplay && seen.insert(entry.track.ratingKey).inserted {
+            seeds.insert(entry.track, at: 0)
+            if seeds.count == 3 { break }
+        }
+        return seeds
+    }
+    /// The newest seed the songs autoplay has waiting were chosen for.
+    private var autoplayBasis: String?
+    /// It looked, and there's nothing else to play.
+    private(set) var autoplayFoundNothing = false
+    private var refreshing: Task<Void, Never>?
+
+    /// Someone chose something new since autoplay last looked: what it has waiting goes, and it looks again with that in mind.
+    /// After a moment, so a few songs added one after another count as one change.
+    private func refreshAutoplayIfStale() {
+        guard autoplay, repeatMode == .off, let basis = autoplayBasis, upcoming.contains(where: { $0.source == .autoplay }),
+              let newest = autoplaySeeds.last?.ratingKey, newest != basis else { return }
+        refreshing?.cancel()
+        refreshing = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, autoplaySeeds.last?.ratingKey != autoplayBasis else { return }
+            extending?.cancel(); extending = nil
+            autoplayBasis = nil
+            withAnimation(.smooth(duration: 0.35)) { setUpcoming(upcoming.filter { $0.source != .autoplay }) }
+        }
+    }
+
     private func extendIfNeeded() {
-        guard autoplay, repeatMode == .off, extending == nil, upcoming.count < 3, let seed = (queue.last ?? current)?.track,
+        refreshAutoplayIfStale()
+        let seeds = autoplaySeeds
+        guard autoplay, repeatMode == .off, extending == nil, upcoming.count < 3, let seed = seeds.last ?? current?.track,
               let client, let albums = LibraryStore.shared.albums else { return }
         let heard = Set((queue + history).map(\.track.ratingKey)), queued = queue.map(\.track)
         let after = Autoplay.AfterAlbum.chosen, portion = Autoplay.Portion.chosen, albumSeed = after == .similar ? nil : albumSeed
@@ -792,14 +859,16 @@ final class Player {
             if LibraryStore.shared.isOffline {
                 found = found.filter(isAvailable)
                 if found.isEmpty { found = Array(Downloads.shared.tracks.filter { !heard.contains($0.ratingKey) }.shuffled().prefix(12)) }
-            } else if !sameArtist, !Task.isCancelled { found = await Autoplay.similar(to: seed, excluding: heard, portion: portion, client: client, albums: albums) }
+            } else if !sameArtist, !Task.isCancelled { found = await Autoplay.similar(to: seeds.isEmpty ? [seed] : seeds, excluding: heard, portion: portion, client: client, albums: albums) }
             guard !Task.isCancelled else { return }
             extending = nil
+            autoplayFoundNothing = found.isEmpty
             guard autoplay, repeatMode == .off, index != nil, !found.isEmpty else { return }
             // Something else was started meanwhile.
             guard context == contextID else { extendIfNeeded(); return }
             let here = Set(queue.map(\.track.ratingKey))
-            setUpcoming(upcoming + found.filter { !here.contains($0.ratingKey) }.map { Entry(track: $0, from: .autoplay) })
+            autoplayBasis = seed.ratingKey
+            withAnimation(.smooth(duration: 0.35)) { setUpcoming(upcoming + found.filter { !here.contains($0.ratingKey) }.map { Entry(track: $0, from: .autoplay) }) }
         }
     }
 
@@ -812,12 +881,14 @@ final class Player {
             Karaoke.shared.started(details)
             failures = 0
             if let again, again.id == id, let index {
+                reportEnd(at: duration)
                 // Repeating: the entry takes over the new id.
                 queue[index].id = id
                 if let i = originalOrder.firstIndex(of: again.of) { originalOrder[i] = id }
                 self.again = nil
             } else if let i = queue.firstIndex(where: { $0.id == id }), i != index {
                 if let current { addToHistory(current) }
+                reportEnd(at: duration)
                 index = i
                 lookAhead()
             }
@@ -830,6 +901,7 @@ final class Player {
             save()
         case .ended:
             if let current { addToHistory(current) }
+            reportEnd(at: duration)
             stopAtEnd()
         case .stalled(let waiting):
             setWaiting(waiting)
@@ -837,7 +909,7 @@ final class Player {
         case .connectionLost(let id):
             if let i = queue.firstIndex(where: { $0.id == id }) { index = i }
             if let index, let next = following(index), LibraryStore.shared.isOffline || AudioCache.has(audioItem(queue[next])?.cacheName ?? "") {
-                LibraryStore.shared.notice = "No connection. Going on with what’s downloaded."
+                LibraryStore.shared.notice = say("No connection. Going on with what’s downloaded.")
                 go(to: next)
                 Task { await LibraryStore.shared.reconnect() }
                 return
@@ -845,12 +917,18 @@ final class Player {
             isPlaying = false
             lostAt = Date()
             setWaiting(false)
-            LibraryStore.shared.notice = "The connection to your server was lost. It goes on from here when it’s back."
+            // For a while the engine runs on in silence: that keeps the app awake, and a tunnel ends at some point.
+            letGo = Task { try? await Task.sleep(for: .seconds(5 * 60)); if !Task.isCancelled, !isPlaying { audio.pause() } }
+            LibraryStore.shared.notice = say("The connection to your server was lost. It goes on from here when it’s back.")
             stateChanged()
             report("paused")
             Task { await LibraryStore.shared.reconnect(); connectionReturned() }
-        case .unplayable(let id): skip(id) { "“\($0)” can’t be played. The file seems to be broken." }
-        case .refused(let id): skip(id) { "Your server can’t open the file of “\($0)”." }
+        case .unplayable(let id): skip(id) { say("“\($0)” can’t be played. The file seems to be broken.") }
+        case .refused(let id): skip(id) { say("Your server can’t open the file of “\($0)”.") }
+        case .silenced:
+            guard isPlaying else { return }
+            pause()
+            LibraryStore.shared.notice = say("Something else is using the sound right now. Try again in a moment.")
         }
     }
 
@@ -883,11 +961,12 @@ final class Player {
     /// Short waits (every song start) aren't worth a spinner.
     private func setWaiting(_ waiting: Bool) {
         waitingWork?.cancel(); waitingNotice?.cancel()
-        guard waiting else { isWaiting = false; return }
-        let work = DispatchWorkItem { [weak self] in self?.isWaiting = true }
+        guard waiting else { if isWaiting { isWaiting = false; updateNowPlaying() }; return }
+        // The lock screen's clock stands still as long as nothing is heard.
+        let work = DispatchWorkItem { [weak self] in self?.isWaiting = true; self?.updateNowPlaying() }
         waitingNotice = Task {
             try? await Task.sleep(for: .seconds(8))
-            if !Task.isCancelled, isPlaying { LibraryStore.shared.notice = "Still waiting for your server…" }
+            if !Task.isCancelled, isPlaying { LibraryStore.shared.notice = say("Still waiting for your server…") }
         }
         waitingWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
@@ -903,7 +982,7 @@ final class Player {
         guard isPlaying else { return }
         syncTimer = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.syncLyrics() } }
         reportTimer = .scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.report("playing"); self?.save() }
+            MainActor.assumeIsolated { self?.report("playing"); self?.savePlace() }
         }
     }
 
@@ -915,13 +994,29 @@ final class Player {
         guard let client, let track else { return }
         if current?.source == .autoplay, !autoplayCounts {
             // The server only hears that the song before is over.
-            if let (track, at) = reported { reported = nil; Task { await client.timeline(track, state: "stopped", position: at) } }
+            if let at = reported?.at { reportEnd(at: at) }
             return
         }
         let at = position
-        reported = state == "stopped" ? nil : (track, at)
-        Task { await client.timeline(track, state: state, position: at) }
+        if let reported, reported.track.ratingKey != track.ratingKey { reportEnd(at: reported.at) }
+        reported = (track, at)
+        tell { await client.timeline(track, state: state, position: at) }
     }
+
+    /// The song that was reported last is over, and this is how far it got. Servers count it as played or remember the place by that.
+    private func reportEnd(at position: Double) {
+        guard let client, let (track, _) = reported else { return }
+        reported = nil
+        tell { await client.timeline(track, state: "stopped", position: position) }
+    }
+
+    /// One after the other, or a song's end could arrive after the next one's beginning. Not worth keeping when nobody listens.
+    private func tell(_ work: @escaping @Sendable () async -> Void) {
+        guard !LibraryStore.shared.isOffline else { return }
+        let before = telling
+        telling = Task { await before?.value; await work() }
+    }
+    @ObservationIgnored private var telling: Task<Void, Never>?
 
     @ObservationIgnored private var reported: (track: Item, at: Double)?
 
@@ -937,7 +1032,7 @@ final class Player {
             MPMediaItemPropertyAlbumTitle: track.albumName,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying && !isWaiting ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
         if let nowPlayingArtwork, nowPlayingArtwork.key == track.thumb { info[MPMediaItemPropertyArtwork] = nowPlayingArtwork.art }
@@ -984,9 +1079,16 @@ final class Player {
         c.skipBackwardCommand.isEnabled = false
         c.skipForwardCommand.isEnabled = false
         #if os(iOS)
-        on(c.likeCommand) { [weak self] _ in self?.favoriteFromLockScreen() }
-        on(c.changeShuffleModeCommand) { [weak self] _ in self?.toggleShuffle() }
-        on(c.changeRepeatModeCommand) { [weak self] _ in self?.cycleRepeat() }
+        // Siri and cars say which one they want.
+        on(c.changeShuffleModeCommand) { [weak self] event in
+            guard let self, let event = event as? MPChangeShuffleModeCommandEvent, (event.shuffleType != .off) != shuffle else { return }
+            toggleShuffle()
+        }
+        on(c.changeRepeatModeCommand) { [weak self] event in
+            guard let self, let event = event as? MPChangeRepeatModeCommandEvent else { return }
+            let wanted: Repeat = switch event.repeatType { case .one: .one; case .all: .all; default: .off }
+            while repeatMode != wanted { cycleRepeat() }
+        }
         updateLockButton()
         #endif
         on(c.changePlaybackPositionCommand) { [weak self] event in
@@ -994,9 +1096,9 @@ final class Player {
         }
     }
 
+    /// A call or another app stopped the music, not you.
+    @ObservationIgnored private var interrupted = false
     #if os(iOS)
-    private var interrupted = false
-
     /// Calls and other apps pause the music; so does pulling out the headphones.
     private func watchAudioSession() {
         let center = NotificationCenter.default
@@ -1005,8 +1107,18 @@ final class Player {
             let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if type == .began { self.interrupted = self.isPlaying; self.pause() }
+                // It can begin twice, and the second time nothing plays any more.
+                if type == .began { if self.isPlaying { self.pause(); self.interrupted = true } }
                 else if self.interrupted { self.interrupted = false; if options.contains(.shouldResume) { self.resume() } }
+            }
+        }
+        center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let played = self.isPlaying
+                self.pause()
+                self.audio.rebuild()
+                if played { self.resume() }
             }
         }
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
@@ -1036,6 +1148,16 @@ final class Player {
         let saved = Saved(queue: queue, index: index, position: position, order: originalOrder, shuffle: shuffle, repeatMode: repeatMode,
                           context: contextID, server: "all", title: contextTitle, history: history, past: past, played: played, session: session)
         Self.writer.async { if let data = try? JSONEncoder().encode(saved) { try? data.write(to: Self.file, options: .atomic) } }
+        savePlace()
+    }
+
+    /// Only how far the song has got, every few seconds. The queue itself can be large and hasn't changed.
+    private struct Place: Codable { var id: UUID; var position: Double }
+    private static let placeFile = file.deletingLastPathComponent().appendingPathComponent("place.json")
+    private func savePlace() {
+        guard !AppInfo.isDemo, let current else { return }
+        let place = Place(id: current.id, position: position)
+        Self.writer.async { if let data = try? JSONEncoder().encode(place) { try? data.write(to: Self.placeFile, options: .atomic) } }
     }
     private static let writer = DispatchQueue(label: "queue.save", qos: .utility)
     static func finishSaving() { writer.sync {} }
@@ -1048,6 +1170,7 @@ final class Player {
         queue = saved.queue.map(update)
         index = saved.index.flatMap { saved.queue.indices.contains($0) ? $0 : nil }
         resumeAt = saved.position
+        if let data = try? Data(contentsOf: Self.placeFile), let place = try? JSONDecoder().decode(Place.self, from: data), let index, queue[index].id == place.id { resumeAt = place.position }
         originalOrder = saved.order
         shuffle = saved.shuffle
         repeatMode = saved.repeatMode

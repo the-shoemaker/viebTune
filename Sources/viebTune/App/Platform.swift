@@ -31,15 +31,18 @@ extension Image {
 /// For menu items that delete: menus would otherwise draw the symbol in the app's accent colour.
 struct TrashLabel: View {
     let title: String
-    init(_ title: String) { self.title = title }
+    init(_ title: LocalizedStringResource) { self.title = String(localized: title) }
+    @_disfavoredOverload init(_ title: String) { self.title = title }
+    /// The red is baked into the picture, so the system can't grey it out like the text: it fades here.
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Label { Text(title) } icon: {
             #if os(macOS)
-            let symbol = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: [.systemRed]))
+            let symbol = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: [.systemRed.withAlphaComponent(isEnabled ? 1 : 0.35)]))
             if let symbol { Image(nsImage: symbol) }
             #else
-            if let symbol = UIImage(systemName: "trash")?.withTintColor(.systemRed, renderingMode: .alwaysOriginal) { Image(uiImage: symbol) }
+            if let symbol = UIImage(systemName: "trash")?.withTintColor(.systemRed.withAlphaComponent(isEnabled ? 1 : 0.35), renderingMode: .alwaysOriginal) { Image(uiImage: symbol) }
             #endif
         }
     }
@@ -84,16 +87,23 @@ enum Platform {
         // Headers only take plain letters.
         let plain = own.replacingOccurrences(of: "’", with: "'").folding(options: .diacriticInsensitive, locale: nil).unicodeScalars.filter { $0.isASCII && $0.value >= 32 && $0 != "\"" }
         let text = String(String.UnicodeScalarView(plain)).trimmingCharacters(in: .whitespaces)
-        return "viebTune (\(text.isEmpty ? device : text))"
+        return say("viebTune (\(text.isEmpty ? device : text))")
     }()
 
     #if os(macOS)
-    nonisolated static let name = "macOS", device = "Mac"
+    nonisolated static let name = "macOS", device = "Mac", isTouch = false
     /// What uses up someone's data plan.
-    nonisolated static let mobileNet = "Hotspots", usualNet = "On Wi-Fi and Ethernet"
+    static var mobileNet: String { say("Hotspots") }
+    static let onUsualNet: LocalizedStringResource = "On Wi-Fi and Ethernet", onMobileNet: LocalizedStringResource = "On Hotspots", alsoOnMobileNet: LocalizedStringResource = "Also on Hotspots"
     #else
-    nonisolated static let name = "iOS", device = "iPhone"
-    nonisolated static let mobileNet = "Mobile Data", usualNet = "On Wi-Fi"
+    nonisolated static let name = "iOS", isTouch = true
+    nonisolated static let device: String = {
+        var info = utsname(); uname(&info)
+        let machine = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return (ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? machine).hasPrefix("iPad") ? "iPad" : "iPhone"
+    }()
+    static var mobileNet: String { say("Mobile Data") }
+    static let onUsualNet: LocalizedStringResource = "On Wi-Fi", onMobileNet: LocalizedStringResource = "On Mobile Data", alsoOnMobileNet: LocalizedStringResource = "Also on Mobile Data"
     #endif
 }
 
@@ -101,9 +111,9 @@ enum Platform {
 #if os(macOS)
 let pageMargin: CGFloat = 28
 /// Titles start close under the buttons in the title bar.
-let pageTop: CGFloat = 2
+let pageTopRoom: CGFloat = 2
 #else
 /// Lines up with the system's large titles.
 @MainActor let pageMargin: CGFloat = Platform.page.width < 414 ? 16 : 20
-let pageTop: CGFloat = 6
+let pageTopRoom: CGFloat = 6
 #endif

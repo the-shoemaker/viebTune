@@ -2,7 +2,20 @@ import Foundation
 
 /// Any library entry: artist, album, track, playlist, collection or folder.
 struct Item: Codable, Hashable, Identifiable, Sendable {
-    enum Kind: String, Codable, Sendable { case artist, album, track, playlist, collection, folder, other }
+    enum Kind: String, Codable, Sendable {
+        case artist, album, track, playlist, collection, folder, other
+        var title: String {
+            switch self {
+            case .artist: say("Artist")
+            case .album: say("Album")
+            case .track: say("Song")
+            case .playlist: say("Playlist")
+            case .collection: say("Collection")
+            case .folder: say("Folder")
+            case .other: ""
+            }
+        }
+    }
 
     var kind: Kind
     var ratingKey: String
@@ -37,6 +50,8 @@ struct Item: Codable, Hashable, Identifiable, Sendable {
     var plays: Int?
     /// How many listeners it has worldwide, if the server knows.
     var listeners: Int?
+    /// The rating is a favourite's heart, not somebody's five stars.
+    var hearted: Bool?
 
     struct Part: Codable, Hashable, Sendable {
         var key: String
@@ -99,7 +114,8 @@ struct PlexRecord: Decodable {
         return nil
     }
     func number(_ k: String) -> Double? {
-        (try? c.decode(Double.self, forKey: Key(k))) ?? (try? c.decode(String.self, forKey: Key(k))).flatMap(Double.init)
+        // "nan" and the like are numbers to Swift, but nothing that could be a size or a length.
+        ((try? c.decode(Double.self, forKey: Key(k))) ?? (try? c.decode(String.self, forKey: Key(k))).flatMap(Double.init)).flatMap { $0.isFinite && abs($0) < 1e15 ? $0 : nil }
     }
     func int(_ k: String) -> Int? { number(k).flatMap { Int(exactly: $0.rounded()) } }
     func bool(_ k: String) -> Bool { (try? c.decode(Bool.self, forKey: Key(k))) ?? (int(k) == 1) }
@@ -162,7 +178,18 @@ enum TagKind: String, CaseIterable, Hashable, Sendable {
         }
     }
     var isArtist: Bool { self == .artistGenres || self == .artistMoods || self == .artistStyles }
-    var title: String { (isArtist ? "Artist " : "Album ") + field.capitalized + "s" }
+    var title: String {
+        switch self {
+        case .artistGenres: say("Artist Genres")
+        case .artistMoods: say("Artist Moods")
+        case .artistStyles: say("Artist Styles")
+        case .albumGenres: say("Album Genres")
+        case .albumMoods: say("Album Moods")
+        case .albumStyles: say("Album Styles")
+        }
+    }
+    /// One of them: "Genre".
+    var single: String { field == "genre" ? say("Genre") : field == "mood" ? say("Mood") : say("Style") }
     var symbol: String {
         switch field {
         case "genre": "guitars"

@@ -10,8 +10,10 @@ struct MergedClient: MusicClient {
         let library: String
         let name: String
         let tag: String
-        init(client: any MusicClient, library: String, name: String) {
-            self.client = client; self.library = library; self.name = name; tag = Self.tag(client.serverID)
+        /// The server's own name.
+        let server: String
+        init(client: any MusicClient, library: String, name: String, server: String = "") {
+            self.client = client; self.library = library; self.name = name; self.server = server.isEmpty ? name : server; tag = Self.tag(client.serverID)
         }
         static func tag(_ server: String) -> String { String(AudioCache.fileName(server).prefix(8)) }
     }
@@ -34,6 +36,12 @@ struct MergedClient: MusicClient {
     var serverID: String { "all" }
     var headers: [String: String] { [:] }
     var usesHearts: Bool { !parts.isEmpty && parts.allSatisfy(\.client.usesHearts) }
+    func usesHearts(_ id: String) -> Bool { let copies = all(id); return copies.isEmpty ? usesHearts : copies.allSatisfy(\.client.usesHearts) }
+    /// One for each server: playlists don't belong to a library.
+    var homes: [MusicLibrary] {
+        var seen = Set<String>()
+        return parts.filter { seen.insert($0.tag).inserted }.map { MusicLibrary(id: $0.tag, title: $0.server) }
+    }
     var tagKinds: [TagKind] { TagKind.allCases.filter { kind in parts.contains { $0.client.tagKinds.contains(kind) } } }
 
     // MARK: Ids
@@ -96,6 +104,9 @@ struct MergedClient: MusicClient {
 
     // MARK: Asking everyone
 
+    /// True: an answer that isn't complete is an error. For whatever would be thrown away because it seems to be gone.
+    @TaskLocal static var needsAll = false
+
     /// One answer per library, in order. One that can't be reached is left out; only if none answers is it an error.
     private func gather(_ who: [Part]? = nil, _ ask: @escaping @Sendable (Part) async throws -> [Item]) async throws -> [[Item]] {
         let who = who ?? parts
@@ -109,7 +120,7 @@ struct MergedClient: MusicClient {
             for try await (i, answer) in group {
                 switch answer { case .success(let items): answers[i] = items; case .failure(let error): problem = error }
             }
-            if let problem, answers.allSatisfy({ $0 == nil }) { throw problem }
+            if let problem, Self.needsAll || answers.allSatisfy({ $0 == nil }) { throw problem }
             return answers.map { $0 ?? [] }
         }
     }
@@ -126,6 +137,12 @@ struct MergedClient: MusicClient {
         return kept.isEmpty ? text : kept.joined(separator: " ")
     }
 
+    /// Stars say more than a heart, which stands for all five.
+    private static func rating(_ a: Item, _ b: Item) -> (Double?, Bool?) {
+        let rated = [a, b].filter { ($0.userRating ?? 0) > 0 }, stars = rated.filter { $0.hearted != true }
+        return stars.isEmpty ? (rated.first?.userRating, rated.isEmpty ? nil : true) : (stars.compactMap(\.userRating).max(), nil)
+    }
+
     private static func join(_ a: Item, _ b: Item) -> Item {
         var item = a
         item.ratingKey = a.ratingKey + "+" + b.ratingKey
@@ -134,7 +151,7 @@ struct MergedClient: MusicClient {
         item.genre = a.genre ?? b.genre
         item.year = a.year ?? b.year
         item.released = a.released ?? b.released
-        item.userRating = [a.userRating, b.userRating].compactMap { $0 }.max()
+        (item.userRating, item.hearted) = rating(a, b)
         item.lastViewedAt = [a.lastViewedAt, b.lastViewedAt].compactMap { $0 }.max()
         item.addedAt = [a.addedAt, b.addedAt].compactMap { $0 }.min()
         item.count = [a.count, b.count].compactMap { $0 }.max()
@@ -191,6 +208,8 @@ struct MergedClient: MusicClient {
                     ?? (album && song.place != nil ? all.indices.first { i in !taken.contains(i) && all[i].place == song.place && abs(all[i].seconds - song.seconds) < 3 } : nil)
                 if let twin {
                     taken.insert(twin)
+                    let (rating, hearted) = rating(all[twin], song)
+                    defer { all[twin].userRating = rating; all[twin].hearted = hearted }
                     if quality(song) > quality(all[twin]) {
                         var better = song
                         better.index = all[twin].index; better.discNumber = all[twin].discNumber
@@ -331,28 +350,40 @@ struct MergedClient: MusicClient {
     func search(_ text: String, library: String) async throws -> [Item] { joined(try await gather { try await $0.client.search(text, library: $0.library) }) }
 
     func songs(_ library: String) async throws -> [Item] { joined(try await gather { try await $0.client.songs($0.library) }) }
+    func ratedSongs(_ library: String) async throws -> [Item] { Self.mergeSongs(try await gather { try await $0.client.ratedSongs($0.library) }) }
 
     // MARK: Playlists and collections stay on the server they're on
 
-    private struct Elsewhere: LocalizedError {
-        let what: String, place: String
-        var errorDescription: String? { "“\(what)” isn’t on \(place), where the list is." }
+    struct Elsewhere: LocalizedError {
+        let what: [String], place: String
+        /// The rest was done.
+        var isPart = false
+        var errorDescription: String? {
+            let text = what.count > 1 ? say("\(what.count) songs aren’t on \(place), where the list is.") : say("“\(what.first ?? "")” isn’t on \(place), where the list is.")
+            return isPart ? text + " " + say("Everything else was added.") : text
+        }
     }
 
     /// The same song or album on the server that's asked for.
     private func match(_ id: String, on tag: String) async throws -> String {
         if let here = all(id).first(where: { $0.tag == tag }) { return here.id }
         guard let wanted = try await item(id), let part = parts.first(where: { $0.tag == tag }) else { throw PlexError.unreachable }
-        let found = try await part.client.search(wanted.title, library: part.library).first {
+        let like = try await part.client.search(wanted.title, library: part.library).filter {
             $0.kind == wanted.kind && Self.normal($0.title) == Self.normal(wanted.title) && Self.normal($0.artistName) == Self.normal(wanted.artistName)
         }
-        guard let found else { throw Elsewhere(what: wanted.title, place: part.name) }
+        // The one from the same album before a live version of it.
+        guard let found = like.first(where: { Self.isSame($0, wanted) }) ?? like.min(by: { abs($0.seconds - wanted.seconds) < abs($1.seconds - wanted.seconds) }) else { throw Elsewhere(what: [wanted.title], place: part.name) }
         return found.ratingKey
     }
-    private func match(_ ids: [String], on tag: String) async throws -> [String] {
-        var all: [String] = []
-        for id in ids { all.append(try await match(id, on: tag)) }
-        return all
+    /// Those that are there, and what to say about the others afterwards.
+    private func match(_ ids: [String], on tag: String) async throws -> (found: [String], missing: Elsewhere?) {
+        var all: [String] = [], missing: Elsewhere?
+        for id in ids {
+            do { all.append(try await match(id, on: tag)) }
+            catch let problem as Elsewhere { missing = Elsewhere(what: (missing?.what ?? []) + problem.what, place: problem.place, isPart: true) }
+        }
+        if all.isEmpty, let missing { throw Elsewhere(what: missing.what, place: missing.place) }
+        return (all, missing)
     }
     private func list(_ id: String) throws -> (client: any MusicClient, tag: String, id: String) {
         let (tag, id) = Self.split(id)
@@ -375,16 +406,25 @@ struct MergedClient: MusicClient {
         }
     }
     func tracks(ofPlaylist id: String) async throws -> [Item] { let l = try list(id); return try await l.client.tracks(ofPlaylist: l.id).map { Self.tagged($0, l.tag) } }
-    func createPlaylist(_ title: String, tracks: [String], library: String) async throws {
+    /// `library`: one of the `homes`, or anything else to have it chosen.
+    func createPlaylist(_ title: String, tracks: [String], library: String) async throws -> String? {
         // Where most of its songs are.
         let votes = Dictionary(grouping: tracks.map { Self.split($0).tag }, by: { $0 }).mapValues(\.count)
-        guard let part = parts.max(by: { votes[$0.tag] ?? 0 < votes[$1.tag] ?? 0 }) else { return }
-        let home = votes.isEmpty ? parts[0] : part
-        try await home.client.createPlaylist(title, tracks: try await match(tracks, on: home.tag), library: home.library)
+        guard let part = parts.max(by: { votes[$0.tag] ?? 0 < votes[$1.tag] ?? 0 }) else { return nil }
+        let home = parts.first { $0.tag == library } ?? (votes.isEmpty ? parts[0] : part)
+        let songs = try await match(tracks, on: home.tag)
+        let id = try await home.client.createPlaylist(title, tracks: songs.found, library: home.library).map { Self.add(home.tag, to: $0) }
+        if let missing = songs.missing { throw missing }
+        return id
     }
-    func rename(playlist id: String, to title: String) async throws { let l = try list(id); try await l.client.rename(playlist: l.id, to: title) }
-    func add(_ tracks: [String], toPlaylist id: String) async throws { let l = try list(id); try await l.client.add(try await match(tracks, on: l.tag), toPlaylist: l.id) }
-    func remove(_ track: Item, fromPlaylist id: String) async throws { let l = try list(id); try await l.client.remove(plain(track), fromPlaylist: l.id) }
+    func rename(_ list: Item, to title: String) async throws { let l = try self.list(list.ratingKey); try await l.client.rename(plain(list), to: title) }
+    func add(_ tracks: [String], toPlaylist id: String) async throws {
+        let l = try list(id), songs = try await match(tracks, on: l.tag)
+        try await l.client.add(songs.found, toPlaylist: l.id)
+        if let missing = songs.missing { throw missing }
+    }
+    func remove(_ tracks: [Item], fromPlaylist id: String) async throws { let l = try list(id); try await l.client.remove(tracks.map(plain), fromPlaylist: l.id) }
+    func move(_ track: Item, after: Item?, to index: Int, inPlaylist id: String) async throws { let l = try list(id); try await l.client.move(plain(track), after: after.map(plain), to: index, inPlaylist: l.id) }
 
     func collections(_ library: String) async throws -> [Item] {
         var seen = Set<String>()
@@ -410,7 +450,26 @@ struct MergedClient: MusicClient {
 
     /// Every copy gets the rating, so it doesn't depend on which one you look at.
     func rate(_ id: String, stars: Double) async throws {
-        for copy in all(id) { try await copy.client.rate(copy.id, stars: stars) }
+        // One server that's away mustn't keep the others from hearing about it.
+        var problem: Error?
+        for copy in all(id) + (await twins(of: id)) { do { try await copy.client.rate(copy.id, stars: stars) } catch { problem = error } }
+        if let problem { throw problem }
+    }
+
+    /// Songs carry the id of only one copy. The same song from the same album on the other servers:
+    private func twins(of id: String) async -> [(client: any MusicClient, tag: String, id: String)] {
+        let here = Set(all(id).map(\.tag))
+        guard parts.contains(where: { !here.contains($0.tag) }), let song = try? await item(id), song.kind == .track else { return [] }
+        var twins: [(client: any MusicClient, tag: String, id: String)] = []
+        for part in parts where !here.contains(part.tag) && !twins.contains(where: { $0.tag == part.tag }) {
+            let found = (try? await part.client.search(song.title, library: part.library)) ?? []
+            if let twin = found.first(where: { Self.isSame($0, song) }) { twins.append((part.client, part.tag, twin.ratingKey)) }
+        }
+        return twins
+    }
+    private static func isSame(_ a: Item, _ b: Item) -> Bool {
+        a.kind == .track && normal(a.title) == normal(b.title) && normal(a.artistName) == normal(b.artistName) && normal(a.albumName) == normal(b.albumName)
+            && (a.seconds == 0 || b.seconds == 0 || abs(a.seconds - b.seconds) < 8)
     }
     func timeline(_ track: Item, state: String, position: Double) async {
         guard let l = try? list(track.ratingKey) else { return }

@@ -10,6 +10,10 @@ protocol MusicClient: Sendable {
     /// Favourites instead of five stars.
     var usesHearts: Bool { get }
     var tagKinds: [TagKind] { get }
+    /// The same for a single entry, which may live on another kind of server than the rest.
+    func usesHearts(_ id: String) -> Bool
+    /// Where a new playlist can go.
+    var homes: [MusicLibrary] { get }
 
     func libraries() async throws -> [MusicLibrary]
     func artists(_ library: String) async throws -> [Item]
@@ -34,13 +38,19 @@ protocol MusicClient: Sendable {
     func search(_ text: String, library: String) async throws -> [Item]
     /// Every song there is, for searching.
     func songs(_ library: String) async throws -> [Item]
+    /// The songs you've rated or marked as favourites, best first.
+    func ratedSongs(_ library: String) async throws -> [Item]
 
     func playlists(_ library: String) async throws -> [Item]
     func tracks(ofPlaylist id: String) async throws -> [Item]
-    func createPlaylist(_ title: String, tracks: [String], library: String) async throws
-    func rename(playlist id: String, to title: String) async throws
+    /// The new one's id, if the server tells.
+    @discardableResult func createPlaylist(_ title: String, tracks: [String], library: String) async throws -> String?
+    /// A playlist or collection.
+    func rename(_ list: Item, to title: String) async throws
     func add(_ tracks: [String], toPlaylist id: String) async throws
-    func remove(_ track: Item, fromPlaylist id: String) async throws
+    func remove(_ tracks: [Item], fromPlaylist id: String) async throws
+    /// Right behind another song of the list, or to its beginning. Some servers want the place it ends up at instead.
+    func move(_ track: Item, after: Item?, to index: Int, inPlaylist id: String) async throws
 
     func collections(_ library: String) async throws -> [Item]
     func collectionItems(_ id: String) async throws -> [Item]
@@ -141,6 +151,44 @@ struct MusicServer: Codable, Hashable, Identifiable, Sendable {
 }
 
 extension MusicClient {
+    func usesHearts(_ id: String) -> Bool { usesHearts }
+    var homes: [MusicLibrary] { [] }
+
     /// Jellyfin only keeps the last time of each song.
     func plays(_ library: String) async throws -> [Item] { try await lastPlayed(library) }
+}
+
+/// How to get from one order of a playlist to another with as few requests as possible.
+struct PlaylistChanges {
+    struct Move { let track: Item, after: Item?, index: Int }
+    let removed: [Item]
+    let moves: [Move]
+    var isEmpty: Bool { removed.isEmpty && moves.isEmpty }
+
+    /// `new` holds the same entries as `old`, in another order or with some missing.
+    init(from old: [Item], to new: [Item]) {
+        let kept = Set(new.map(\.id))
+        removed = old.filter { !kept.contains($0.id) }
+        var now = old.filter { kept.contains($0.id) }
+        let place = Dictionary(now.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // The longest run that's in order already stays where it is.
+        let ranks = new.map { place[$0.id] ?? 0 }
+        var tails: [Int] = [], before = [Int?](repeating: nil, count: ranks.count)
+        for (i, rank) in ranks.enumerated() {
+            var low = 0, high = tails.count
+            while low < high { let mid = (low + high) / 2; if ranks[tails[mid]] < rank { low = mid + 1 } else { high = mid } }
+            before[i] = low > 0 ? tails[low - 1] : nil
+            if low == tails.count { tails.append(i) } else { tails[low] = i }
+        }
+        var stays = Set<Int>(), at = tails.last
+        while let i = at { stays.insert(i); at = before[i] }
+        var moves: [Move] = []
+        for (i, track) in new.enumerated() where !stays.contains(i) {
+            now.removeAll { $0.id == track.id }
+            let index = i == 0 ? 0 : (now.firstIndex { $0.id == new[i - 1].id } ?? i - 1) + 1
+            now.insert(track, at: index)
+            moves.append(Move(track: track, after: i == 0 ? nil : new[i - 1], index: index))
+        }
+        self.moves = moves
+    }
 }

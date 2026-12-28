@@ -39,11 +39,41 @@ struct SidebarMaterial: NSViewRepresentable {
 /// Every icon gets the same width, so wide ones don't run into the text.
 struct SideLabel: View {
     let title: String, symbol: String
-    init(_ title: String, _ symbol: String) { self.title = title; self.symbol = symbol }
+    /// Its picture takes the place of the symbol: artists are round, and a collection has more covers behind the first.
+    var item: Item?
+    init(_ title: String, _ symbol: String, item: Item? = nil) { self.title = title; self.symbol = symbol; self.item = item }
     var body: some View {
         HStack(spacing: 9) {
-            Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 20)
+            if let item, let cover = item.thumb {
+                let isMany = item.kind == .collection
+                Artwork(path: cover, pixels: 96, shape: item.kind == .artist ? .circle : .rounded(5), symbol: symbol).frame(width: isMany ? 20 : 22, height: isMany ? 20 : 22)
+                    .background(alignment: .top) {
+                        if isMany {
+                            RoundedRectangle(cornerRadius: 3).fill(.primary.opacity(0.25)).frame(width: 12, height: 8).offset(y: -4)
+                            RoundedRectangle(cornerRadius: 4).fill(.primary.opacity(0.5)).frame(width: 16, height: 8).offset(y: -2)
+                        }
+                    }
+                    .offset(y: isMany ? 1.5 : 0)
+                    .frame(width: 22).padding(.horizontal, -1)
+            }
+            else { Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 20) }
             Text(title).lineLimit(1)
+        }
+    }
+}
+
+/// Rows fade away slowly over the last stretch and are gone a little way into the row pinned below them.
+struct FadesAtFoot: ViewModifier {
+    /// What a list leaves free at its end, so the last entry stands clear of the fade.
+    static let room: CGFloat = 40
+    private static let length: CGFloat = 76, under: CGFloat = 26
+    func body(content: Content) -> some View {
+        content.mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(stops: (0...10).map { i in let x = Double(i) / 10; return .init(color: .black.opacity(1 - x * x * (3 - 2 * x)), location: x) }, startPoint: .top, endPoint: .bottom).frame(height: Self.length)
+            }
+            .padding(.top, -300).padding(.bottom, -Self.under)
         }
     }
 }
@@ -52,8 +82,6 @@ struct Sidebar: View {
     @Bindable var nav = Navigator.shared
     private var store: LibraryStore { .shared }
     private var layout: SidebarLayout { .shared }
-    @AppStorage("settingsPart") private var settingsPart = SettingsPart.library
-    @Environment(\.openSettings) private var openSettings
     @FocusState private var searching: Bool
 
     var body: some View {
@@ -67,30 +95,31 @@ struct Sidebar: View {
                             if layout.isOpen(part) {
                                 SidebarRows(part: part, entries: entries, drop: drop) { customize() }
                                 if part == .playlists {
-                                    Button { nav.prompt = .newPlaylist([]) } label: { SideLabel("New Playlist", "plus").padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: SidebarRows.height, alignment: .leading).contentShape(Rectangle()) }
-                                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                                    Button { nav.prompt = .newPlaylist([]) } label: { SideLabel(say("New Playlist"), "plus").padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: SidebarRows.height, alignment: .leading).contentShape(Rectangle()) }
+                                        .buttonStyle(.plain).foregroundStyle(.secondary).disabled(!store.canEdit)
                                 }
                             }
                         }
                     }
                 }
             }
-            .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, 28)
+            .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, FadesAtFoot.room)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .contextMenu { Button("Customize Sidebar…", systemImage: "sidebar.left", action: customize) }
         }
         .scrollIndicators(.never)
-        // Entries fade away above the settings instead of lying under them. At the top the title bar does that.
-        .mask { VStack(spacing: 0) { Color.black; LinearGradient(stops: (0...8).map { i in let x = Double(i) / 8; return .init(color: .black.opacity(1 - x * x * (3 - 2 * x)), location: x) }, startPoint: .top, endPoint: .bottom).frame(height: 44) }.padding(.top, -300) }
+        // Entries fade away towards the settings instead of lying under them. At the top the title bar does that.
+        .modifier(FadesAtFoot())
         .background { SidebarMaterial().ignoresSafeArea() }
         .searchable(text: $nav.search, placement: .sidebar, prompt: "Search")
         .searchFocused($searching)
         .background { QuietSearchField(isFocused: searching) }
         .safeAreaInset(edge: .bottom, spacing: 0) { settings }
+        .onChange(of: [store.albums?.count, store.artists?.count, store.collections?.count], initial: true) { layout.freshen() }
     }
 
-    private func customize() { settingsPart = .sidebar; openSettings() }
+    private func customize() { SettingsWindow.show("sidebar") }
 
     /// Songs dragged from a list carry their id.
     private func drop(_ keys: [String], _ playlist: Item) -> Bool {
@@ -107,7 +136,7 @@ struct Sidebar: View {
     /// Servers, libraries and everything else you rarely touch is in there.
     private var settings: some View {
         HStack(spacing: 0) {
-            SettingsLink { SideLabel("Settings", "gearshape").padding(.horizontal, 18).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain).help("Servers, playback, lyrics and looks (⌘,)")
+            Button { SettingsWindow.show() } label: { SideLabel(say("Settings"), "gearshape").padding(.horizontal, 18).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }.buttonStyle(.plain).help("Servers, playback, lyrics and looks (⌘,)")
             if let away = store.servers.first(where: { server in store.unreachable.contains(server.id) && store.sources.contains { $0.server == server.id } }) {
                 Image(systemName: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(.secondary).help("“\(away.name)” can’t be reached").padding(.trailing, 18)
             }
@@ -120,8 +149,23 @@ private struct QuietSearchField: NSViewRepresentable {
     let isFocused: Bool
     final class Finder: NSView {
         var isFocused = false { didSet { apply() } }
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); DispatchQueue.main.async { [weak self] in self?.apply() } }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in self?.apply() }
+            if let keys { NSEvent.removeMonitor(keys) }
+            keys = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                MainActor.assumeIsolated { self?.leaves(event) == true ? nil : event }
+            }
+        }
         private weak var field: NSSearchField?
+        private var keys: Any?
+        /// Esc empties the field and stays in it. Once it's empty, Esc leaves it.
+        private func leaves(_ event: NSEvent) -> Bool {
+            guard event.keyCode == 53, let window, event.window === window, let field, let editor = field.currentEditor() as? NSTextView,
+                  window.firstResponder === editor, !editor.hasMarkedText() else { return false }
+            if field.stringValue.isEmpty { window.makeFirstResponder(nil) } else { Navigator.shared.search = ""; field.stringValue = "" }
+            return true
+        }
         private func apply() {
             if field?.window == nil { field = window?.contentView?.superview.flatMap(Self.search) }
             guard let field else { return }
@@ -148,7 +192,7 @@ private struct SidebarHeader: View {
     var body: some View {
         Button { layout.toggle(part) } label: {
             HStack {
-                Text(part.rawValue).font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+                Text(part.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(layout.isOpen(part) ? 90 : 0)).opacity(hovering || !layout.isOpen(part) ? 1 : 0)
@@ -172,6 +216,8 @@ private struct SidebarRows: View {
     private struct Drag { let id: String, from: Int; var way: CGFloat, target: Int, out: Bool }
     @State private var drag: Drag?
     @GestureState private var holding = false
+    /// Put back with Escape: the rest of this drag does nothing.
+    @State private var cancelled = false
     @State private var width: CGFloat = 200
     @State private var over: String?
     private var nav: Navigator { .shared }
@@ -192,7 +238,7 @@ private struct SidebarRows: View {
                 let up = drag?.id == entry.id, out = up && drag?.out == true
                 let chosen = nav.search.isEmpty && nav.section == entry.route
                 HStack(spacing: 0) {
-                    SideLabel(entry.title, entry.symbol)
+                    SideLabel(entry.title, entry.symbol, item: entry.playlist ?? entry.pin)
                     Spacer(minLength: 4)
                     if entry.id == "downloaded", Downloads.shared.isBusy { DownloadBadge() }
                     if out { Image(systemName: "minus.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary).transition(.scale.combined(with: .opacity)) }
@@ -204,8 +250,8 @@ private struct SidebarRows: View {
                 .onTapGesture { nav.choose(entry.route) }
                 .gesture(sorting(entry, i))
                 .contextMenu {
-                    if let playlist = entry.playlist { ItemMenu(item: playlist); Divider() }
-                    Button("Remove from Sidebar", systemImage: "minus.circle") { layout.show(entry.id, false) }
+                    if let item = entry.playlist ?? entry.pin { ItemMenu(item: item); Divider() }
+                    if entry.pin == nil { Button("Remove from Sidebar", systemImage: "minus.circle") { layout.show(entry.id, false) } }
                     Button("Customize Sidebar…", systemImage: "sidebar.left", action: customize)
                 }
                 .modifier(TakesSongs(playlist: entry.playlist, drop: drop) { over = $0 ? entry.id : over == entry.id ? nil : over })
@@ -214,6 +260,7 @@ private struct SidebarRows: View {
                 .zIndex(up ? 1 : 0)
                 .animation(up ? nil : .spring(response: 0.3, dampingFraction: 0.84), value: top(i, entry.id))
                 .transition(.opacity)
+                .help(entry.pin.map { [$0.kind.title, $0.kind == .album ? $0.artistName : ""].filter { !$0.isEmpty }.joined(separator: " • ") } ?? "")
                 .accessibilityElement(children: .combine).accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction { nav.choose(entry.route) }
                 .accessibilityAction(named: "Move Up") { if i > 0 { layout.move(entry.id, to: i - 1, in: part) } }
@@ -222,13 +269,15 @@ private struct SidebarRows: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: holding) { if !holding { finish() } }
+        .onDisappear { if drag != nil { DragCancel.shared.ended() } }
     }
 
     private func sorting(_ entry: SidebarLayout.Entry, _ i: Int) -> some Gesture {
         DragGesture(minimumDistance: 5, coordinateSpace: .global)
             .updating($holding) { _, holding, _ in holding = true }
             .onChanged { value in
-                if drag == nil { Haptics.lift(); drag = Drag(id: entry.id, from: i, way: 0, target: i, out: false) }
+                guard !cancelled else { return }
+                if drag == nil { Haptics.lift(); drag = Drag(id: entry.id, from: i, way: 0, target: i, out: false); DragCancel.shared.began(putBack) }
                 guard var now = drag, now.id == entry.id else { return }
                 now.way = value.translation.height
                 let exact = top(i, entry.id) / step
@@ -238,12 +287,22 @@ private struct SidebarRows: View {
             }
     }
 
+    private func putBack() {
+        guard drag != nil else { return }
+        cancelled = true
+        NSCursor.arrow.set()
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { drag = nil }
+        Haptics.tick()
+    }
+
     private func finish() {
+        cancelled = false
         guard let done = drag else { return }
+        DragCancel.shared.ended()
         NSCursor.arrow.set()
         withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
             drag = nil
-            if done.out { layout.show(done.id, false) } else if done.target != done.from { layout.move(done.id, to: done.target, in: part) }
+            if done.out { if let pin = entries.first(where: { $0.id == done.id })?.pin { layout.pin(pin, false) } else { layout.show(done.id, false) } } else if done.target != done.from { layout.move(done.id, to: done.target, in: part) }
         }
         Haptics.drop()
     }
@@ -258,19 +317,40 @@ private struct TakesSongs: ViewModifier {
     }
 }
 
-struct SidebarSettings: View {
+struct SidebarPage: View {
     private var layout: SidebarLayout { .shared }
     var body: some View {
-        ForEach(SidebarLayout.Part.allCases) { part in
-            let all = layout.all(part)
-            if !all.isEmpty {
-                Section(part.rawValue) {
-                    ForEach(all) { entry in
-                        Toggle(isOn: Binding(get: { layout.isShown(entry.id) }, set: { Haptics.tick(); layout.show(entry.id, $0) })) { SideLabel(entry.title, entry.symbol) }
+        PartPage("Sidebar") {
+            ForEach(SidebarLayout.Part.allCases) { part in
+                let all = layout.all(part)
+                if part == .pinned {
+                    PartCard(part.title, note: "Albums, artists and collections you want close by: choose Pin to Sidebar in their menu.", icons: true) {
+                        ForEach(all) { entry in
+                            HStack {
+                                SideLabel(entry.title, entry.symbol, item: entry.pin)
+                                Spacer(minLength: 8)
+                                Button { if let pin = entry.pin { layout.pin(pin, false) } } label: { Image(systemName: "minus.circle").foregroundStyle(.secondary).contentShape(Rectangle()) }
+                                    .buttonStyle(.plain).help("Remove from Sidebar").accessibilityLabel("Remove from Sidebar")
+                            }
+                            .spot("side/" + entry.id)
+                        }
+                        if all.isEmpty { Text("Nothing pinned yet").foregroundStyle(.secondary) }
+                    }
+                } else if !all.isEmpty {
+                    PartCard(part.title, icons: true) {
+                        ForEach(all) { entry in
+                            Switch(entry.title, symbol: entry.symbol, isOn: Binding(get: { layout.isShown(entry.id) }, set: { Haptics.tick(); layout.show(entry.id, $0) })).spot("side/" + entry.id)
+                        }
                     }
                 }
             }
+            PartCard(note: "Drag entries in the sidebar to sort them, or out of it to hide them.") {
+                HStack {
+                    AskButton(say("Back to Standard…"), Question(title: say("Go back to the standard sidebar?"), message: say("Hidden entries come back, and the order is reset."), verb: say("Back to Standard")) { layout.reset() }).disabled(layout.isStandard)
+                    Spacer(minLength: 0)
+                }
+                .spot("sidebar/Back to Standard…")
+            }
         }
-        Section { AskButton("Back to Standard…", Question(title: "Go back to the standard sidebar?", message: "Hidden entries come back, and the order is reset.", verb: "Back to Standard") { layout.reset() }).disabled(layout.isStandard) } footer: { Text("Drag entries in the sidebar to sort them, or out of it to hide them.") }
     }
 }

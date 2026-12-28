@@ -54,7 +54,7 @@ final class CoverFlight {
         trips.append(Trip(depth: depth, key: key, art: art, source: source, radius: radius))
         hiddenSource = source; hiddenLanding = key
         // The page isn't there yet, but its cover always has the same place.
-        let target = CGRect(x: area.minX + pageMargin, y: area.minY + pageTop + 14, width: Self.side, height: Self.side)
+        let target = CGRect(x: area.minX + pageMargin, y: area.minY + pageTopRoom + 14, width: Self.side, height: Self.side)
         fly(Flight(key: key, art: art, returning: false, rect: place, radius: radius, badge: badge), to: target, radius: Self.radius)
     }
 

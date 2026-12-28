@@ -14,7 +14,7 @@ struct FolderIcon: View {
         #if os(macOS)
         Image(nsImage: Self.icon).resizable().interpolation(.high).frame(width: side, height: side)
         #else
-        Image(systemName: "folder.fill").font(.system(size: side * 0.8)).foregroundStyle(Color(red: 0.36, green: 0.7, blue: 0.95).gradient).frame(width: side, height: side)
+        Image(systemName: "folder.fill").font(.scaled(size: side * 0.8)).foregroundStyle(Color(red: 0.36, green: 0.7, blue: 0.95).gradient).frame(width: side, height: side)
         #endif
     }
     #if os(macOS)
@@ -64,7 +64,7 @@ struct FolderPage: View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    PageTitle(title)
+                    PageHeading(title)
                     bar
                     if items.isEmpty { Text("This folder is empty.").foregroundStyle(.secondary) }
                     else if shown.isEmpty { NothingFound(text: find) }
@@ -83,7 +83,7 @@ struct FolderPage: View {
             guard way.isEmpty else { return }
             let here = nav.path.lastIndex(of: route).map { $0 + 1 } ?? 0
             var all: [(String, Int)] = []
-            if case .folder = nav.sectionRoute { all.append(("Folders", 0)) }
+            if case .folder = nav.sectionRoute { all.append((say("Folders"), 0)) }
             for (i, one) in nav.path.prefix(here).enumerated() { if case .folder(_, let title) = one { all.append((title, i + 1)) } }
             way = all
         }
@@ -97,7 +97,7 @@ struct FolderPage: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 5) {
                         ForEach(Array(way.enumerated()), id: \.offset) { i, step in
-                            if i > 0 { Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary) }
+                            if i > 0 { Image(systemName: "chevron.right").font(.scaled(size: 9, weight: .semibold)).foregroundStyle(.tertiary) }
                             let last = i == way.count - 1
                             Button { if !last { nav.path = Array(nav.path.prefix(step.depth)) } } label: {
                                 HStack(spacing: 5) { FolderIcon(side: 15); Text(step.title).lineLimit(1) }
@@ -108,8 +108,8 @@ struct FolderPage: View {
                     }
                 }
                 .scrollIndicators(.hidden).defaultScrollAnchor(.trailing, for: .initialOffset).defaultScrollAnchor(.leading, for: .alignment)
-                .font(.system(size: 13))
-            } else { Text(count).font(.system(size: 13)).foregroundStyle(.secondary) }
+                .font(.scaled(size: 13))
+            } else { Text(count).font(.scaled(size: 13)).foregroundStyle(.secondary) }
             Spacer(minLength: 8)
             SortMenu(sorting: $sorting, options: [.title, .album, .artist, .plays, .played, .added, .quality, .length, .random])
             Button { Haptics.tick(); withAnimation(.smooth(duration: 0.25)) { icons.toggle() } } label: { Image(systemName: icons ? "list.bullet" : "square.grid.2x2").contentTransition(.symbolEffect(.replace)) }
@@ -119,7 +119,7 @@ struct FolderPage: View {
 
     private var count: String {
         let folders = items.count { $0.kind == .folder }, songs = items.count - folders
-        return [folders > 0 ? folders == 1 ? "1 folder" : "\(folders) folders" : "", songs > 0 ? songs == 1 ? "1 song" : "\(songs) songs" : ""].filter { !$0.isEmpty }.joined(separator: " • ")
+        return [folders > 0 ? folders == 1 ? say("1 folder") : say("\(folders) folders") : "", songs > 0 ? songs == 1 ? say("1 song") : say("\(songs) songs") : ""].filter { !$0.isEmpty }.joined(separator: " • ")
     }
 
     // MARK: List
@@ -131,7 +131,7 @@ struct FolderPage: View {
         Button { Haptics.tick(); withAnimation(.smooth(duration: 0.25)) { sorting.press(by) } } label: {
             HStack(spacing: 4) {
                 Text(title)
-                if sorting.order == by { Image(systemName: "chevron.up").font(.system(size: 8, weight: .bold)).rotationEffect(.degrees(sorting.reversed ? 180 : 0)) }
+                if sorting.order == by { Image(systemName: "chevron.up").font(.scaled(size: 8, weight: .bold)).rotationEffect(.degrees(sorting.reversed ? 180 : 0)) }
             }
             .frame(maxWidth: .infinity, alignment: alignment).contentShape(Rectangle())
         }
@@ -142,12 +142,12 @@ struct FolderPage: View {
         LazyVStack(spacing: 0) {
             #if os(macOS)
             HStack(spacing: 12) {
-                column("Name", .title, .leading).padding(.leading, 18)
-                if showsArtist { column("Artist", .artist, .leading).frame(width: width * 0.24) }
-                if showsKind { column("Quality", .quality, .leading).frame(width: 120) }
-                column("Length", .length, .trailing).frame(width: 60)
+                column(say("Name"), .title, .leading).padding(.leading, 18)
+                if showsArtist { column(say("Artist"), .artist, .leading).frame(width: width * 0.24) }
+                if showsKind { column(say("Quality"), .quality, .leading).frame(width: 120) }
+                column(say("Length"), .length, .trailing).frame(width: 60)
             }
-            .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).padding(.horizontal, 10).frame(height: 24)
+            .font(.scaled(size: 11, weight: .medium)).foregroundStyle(.secondary).padding(.horizontal, 10).frame(height: 24)
             #endif
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, entry in row(entry, striped: i % 2 == 0).id(entry.id).transition(.opacity) }
         }
@@ -162,7 +162,7 @@ struct FolderPage: View {
                 Group {
                     if isFolder {
                         Button { toggle(item) } label: {
-                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").font(.scaled(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                                 .rotationEffect(.degrees(open.contains(item.id) ? 90 : 0)).frame(width: 14, height: 26).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).accessibilityLabel(open.contains(item.id) ? "Close" : "Show contents")
@@ -174,7 +174,7 @@ struct FolderPage: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.title).fontWeight(isCurrent ? .semibold : .regular).lineLimit(1)
                     #if os(iOS)
-                    if !isFolder, !item.artistName.isEmpty { Text(item.artistName).font(.system(size: rowFont - 2)).foregroundStyle(.secondary).lineLimit(1) }
+                    if !isFolder, !item.artistName.isEmpty { Text(item.artistName).font(.scaled(size: rowFont - 2)).foregroundStyle(.secondary).lineLimit(1) }
                     #endif
                 }
                 Spacer(minLength: 0)
@@ -186,11 +186,11 @@ struct FolderPage: View {
             if showsKind { Text(isFolder ? "–" : AlbumQuality.label(item) ?? item.formatLabel).foregroundStyle(isFolder ? .tertiary : .secondary).lineLimit(1).frame(width: 120, alignment: .leading) }
             Text(isFolder ? "–" : item.seconds.clock).monospacedDigit().foregroundStyle(isFolder ? .tertiary : .secondary).frame(width: 60, alignment: .trailing)
             #else
-            if isFolder { Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.tertiary) }
+            if isFolder { Image(systemName: "chevron.right").font(.scaled(size: 12, weight: .semibold)).foregroundStyle(.tertiary) }
             else { Text(item.seconds.clock).monospacedDigit().foregroundStyle(.secondary) }
             #endif
         }
-        .font(.system(size: rowFont))
+        .font(.scaled(size: rowFont))
         .padding(.horizontal, 10)
         #if os(macOS)
         .frame(height: 30)
@@ -215,7 +215,7 @@ struct FolderPage: View {
             ForEach(shown) { entry in
                 VStack(spacing: 6) {
                     icon(entry.item, player.track?.ratingKey == entry.item.ratingKey && entry.item.kind == .track, entry.item.kind == .folder ? 76 : 64).frame(height: 76)
-                    Text(entry.item.title).font(.system(size: 12)).lineLimit(2).multilineTextAlignment(.center)
+                    Text(entry.item.title).font(.scaled(size: 12)).lineLimit(2).multilineTextAlignment(.center)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                 }
                 .padding(6).frame(maxWidth: .infinity)
@@ -239,7 +239,7 @@ struct FolderPage: View {
                 .onTapGesture(count: 2, perform: run)
                 .simultaneousGesture(TapGesture().onEnded(choose))
                 #else
-                .onTapGesture { Haptics.tap(); run() }
+                .onTapGesture { run() }
                 #endif
                 .contextMenu { if entry.kind == .folder { FolderMenu(folder: entry, open: run) } else { Button("Play", systemImage: "play", action: run); FadeInItem(play: run); MixItem(song: entry); ItemMenu(item: entry) } }
                 .modifier(DragSong(key: entry.ratingKey, on: entry.kind == .track))
@@ -253,7 +253,7 @@ struct FolderPage: View {
         if entry.item.kind == .folder {
             // With the folders in between, so going back leads through them.
             let all = (entry.parents + [entry.item]).compactMap(Route.init)
-            if all.count == 1 { nav.open(all[0]) } else { nav.path.append(contentsOf: all) }
+            if all.count == 1 { nav.open(all[0]) } else { Haptics.tap(); nav.path.append(contentsOf: all) }
         } else if !player.pressedAgain(entry.item) {
             player.play(entry.songs, startingAt: entry.songs.firstIndex(of: entry.item), title: entry.parents.last?.title ?? title)
         }
@@ -304,7 +304,7 @@ private struct FolderMenu: View {
         Task {
             do {
                 let all = try await LibraryStore.shared.tracks(for: folder)
-                if all.isEmpty { LibraryStore.shared.notice = "There are no songs in “\(folder.title)”." } else { action(all) }
+                if all.isEmpty { LibraryStore.shared.notice = say("There are no songs in “\(folder.title)”.") } else { action(all) }
             } catch { LibraryStore.shared.notice = error.localizedDescription }
         }
     }
@@ -315,6 +315,6 @@ private struct FolderMenu: View {
         Button("Shuffle", systemImage: "shuffle") { tracks { Player.shared.play($0, shuffled: true, title: folder.title) } }
         Divider()
         Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { tracks { Player.shared.playNext($0) } }
-        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { tracks { Player.shared.addToQueue($0) } }
+        Button("Add to Queue", systemImage: "text.append") { tracks { Player.shared.addToQueue($0) } }
     }
 }

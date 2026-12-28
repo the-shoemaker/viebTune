@@ -3,20 +3,21 @@ import SwiftUI
 struct RootView: View {
     @AppStorage("look") private var look = Look.system
     @AppStorage("accent") private var accent = Accent.neutral
+    @Environment(\.openWindow) private var openWindow
     @Bindable private var nav = Navigator.shared
     private var store: LibraryStore { .shared }
 
     var body: some View {
         Group {
-            if store.isOpen { main } else { WelcomeView().transition(.opacity) }
+            if store.isOpen { main } else { WelcomeView().frame(minWidth: 820, minHeight: 520).transition(.opacity) }
         }
         .tint(accent.color)
         .animation(.smooth(duration: 0.45), value: store.isOpen)
         .preferredColorScheme(store.isOpen ? look.scheme : .dark)
+        .onChange(of: look, initial: true) { NSApp.appearance = look.appearance }
         .overlay(alignment: .bottom) { Notice() }
         .modifier(Prompts())
-        .frame(minWidth: 820, minHeight: 520)
-        .onAppear { store.start() }
+        .onAppear { store.start(); SettingsWindow.openLibrary = { [openWindow] in openWindow(id: "main") } }
     }
 
     private var main: some View {
@@ -24,7 +25,8 @@ struct RootView: View {
             Sidebar()
                 .navigationSplitViewColumnWidth(min: 190, ideal: SidebarEdge.usual, max: 320)
         } detail: {
-            Detail()
+            // The smallest size belongs here. Around both, the page would be cut off while the sidebar slides open.
+            Detail().frame(minWidth: 620, minHeight: 520)
         }
     }
 }
@@ -60,10 +62,12 @@ private struct Detail: View {
                     let isTop = i == pages.count - 1
                     page(opened.route)
                         .environment(\.isTopPage, isTop)
+                        .environment(\.pageID, opened.id)
                         .environment(\.isInFront, isTop && !stage)
                         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                         .opacity(isTop ? 1 : 0)
                         .modifier(Slide(x: isTop ? 0 : -shift).ignoredByLayout())
+                        .overlay { SwipeBackShade(isTop: isTop) }
                         .allowsHitTesting(isTop && !stage)
                         .accessibilityHidden(!isTop)
                         .transition(.opacity.combined(with: .modifier(active: Slide(x: i == 0 ? 0 : shift).ignoredByLayout(), identity: Slide(x: 0).ignoredByLayout())))
@@ -72,6 +76,7 @@ private struct Detail: View {
             .animation(.smooth(duration: 0.36), value: pages.map(\.id))
             .contentShape(BesideSidebar())
             .overlay { CoverFlightLayer() }
+            .overlay(alignment: .leading) { SwipeBackSign() }
             .scrollEdgeEffectStyle(.soft, for: .all)
             // What passes behind the play bar fades away slowly. Its glass would show every hard edge.
             .overlay(alignment: .bottom) {
@@ -101,7 +106,9 @@ private struct Detail: View {
             // Always there, so it can fade instead of popping in.
             ToolbarItem(placement: .navigation) { BackButton(shown: !nav.path.isEmpty && !stage) }.sharedBackgroundVisibility(.hidden)
             // Real toolbar buttons: macOS keeps clicks in the title bar from reaching anything else.
-            if !stage, let finder = nav.finder { ToolbarItem(placement: .primaryAction) { FindField(finder: finder).id(finder.id) }; ToolbarSpacer(.fixed, placement: .primaryAction) }
+            if !stage, let finder = nav.finder, finder.page == pages.last?.id { ToolbarItem(placement: .primaryAction) { FindField(finder: finder).id(finder.id) }; ToolbarSpacer(.fixed, placement: .primaryAction) }
+            // On Home: what's new, a real toolbar button with the system's glass, as in GlassFin.
+            if !stage, nav.panel == .none, nav.path.isEmpty, nav.section == .home { ToolbarItem(placement: .primaryAction) { ActivityBell() } }
             if stage {
                 ToolbarItem(placement: .primaryAction) { StageTools(roomy: width > 340 + StageTools.lyrics + 250) }.sharedBackgroundVisibility(.hidden)
             } else {
@@ -190,7 +197,11 @@ private struct StageTools: View {
 private struct Slide: GeometryEffect {
     var x: CGFloat
     var animatableData: CGFloat { get { x } set { x = newValue } }
-    func effectValue(size: CGSize) -> ProjectionTransform { ProjectionTransform(CGAffineTransform(translationX: x, y: 0)) }
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        // A page behind comes from the left. Its right edge stays where it is, or what's under it would show there as a strip.
+        let scale = x < 0 && size.width > 0 ? 1 - x / size.width : 1
+        return ProjectionTransform(CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: x, ty: 0))
+    }
 }
 
 /// Covers pass under the sidebar, but there they can't be hovered or clicked.

@@ -24,14 +24,16 @@ final class PlayHistory {
     var everywhere = UserDefaults.standard.object(forKey: "historyEverywhere") as? Bool ?? true { didSet { UserDefaults.standard.set(everywhere, forKey: "historyEverywhere") } }
 
     private static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(AppInfo.folder)
-    private static let file = folder.appendingPathComponent("history.json")
+    /// Each user of a Plex Home has their own. The first one's has no name on it.
+    private static func file(_ user: String?) -> URL { folder.appendingPathComponent(user.map { "history-\(AudioCache.fileName($0)).json" } ?? "history.json") }
+    private var user = UserDefaults.standard.string(forKey: "historyUser")
     /// What no longer fits on the page, one play per line.
     private static let archive = folder.appendingPathComponent("history-archive.jsonl")
     private static let writer = DispatchQueue(label: "history.save", qos: .utility)
     private static let limit = 3000
 
     private init() {
-        if let data = try? Data(contentsOf: Self.file), let kept = try? JSONDecoder().decode([Play].self, from: data) { plays = kept }
+        plays = Storage.read([Play].self, Self.file(user)) ?? []
         if let data = UserDefaults.standard.data(forKey: "historyCleared"), !AppInfo.isDemo { cleared = (try? JSONDecoder().decode([DateInterval].self, from: data)) ?? [] }
         // Older entries name their server separately.
         for i in plays.indices { if let server = plays[i].server { plays[i].track = MergedClient.tagged(plays[i].track, MergedClient.Part.tag(server)); plays[i].server = nil } }
@@ -43,10 +45,31 @@ final class PlayHistory {
         plays.insert(Play(track: track, date: Date()), at: 0)
         let old = Array(plays.dropFirst(Self.limit))
         if !old.isEmpty { plays.removeLast(old.count) }
-        let all = plays
+        let all = plays, file = Self.file(user)
         Self.writer.async {
             if !old.isEmpty { Self.keep(old) }
-            if let data = try? JSONEncoder().encode(all) { try? data.write(to: Self.file, options: .atomic) }
+            if let data = try? JSONEncoder().encode(all) { try? data.write(to: file, options: .atomic) }
+        }
+    }
+
+    /// Somebody else is listening: their own plays from before, and nobody else's.
+    func belongs(to new: String) {
+        let owner = UserDefaults.standard.string(forKey: "historyOwner")
+        // Whoever was there before anyone switched keeps the file without a name.
+        if owner == nil, let before = LibraryStore.shared.plexUser { UserDefaults.standard.set(before, forKey: "historyOwner") }
+        user = new == (owner ?? LibraryStore.shared.plexUser) ? nil : new
+        UserDefaults.standard.set(user, forKey: "historyUser")
+        let file = Self.file(user)
+        Self.writer.sync {}
+        plays = Storage.read([Play].self, file) ?? []
+    }
+
+    /// Nobody is signed in any more.
+    func forget() {
+        plays = []; cleared = []; user = nil
+        for key in ["historyUser", "historyOwner"] { UserDefaults.standard.removeObject(forKey: key) }
+        Self.writer.async {
+            for url in (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? [] where url.lastPathComponent.hasPrefix("history") { try? FileManager.default.removeItem(at: url) }
         }
     }
 
@@ -65,13 +88,13 @@ final class PlayHistory {
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .hour: "Last Hour"
-            case .today: "Today"
-            case .day: "Last 24 Hours"
-            case .month: "Older Than a Month"
-            case .quarter: "Older Than 3 Months"
-            case .half: "Older Than 6 Months"
-            case .all: "Everything"
+            case .hour: say("Last Hour")
+            case .today: say("Today")
+            case .day: say("Last 24 Hours")
+            case .month: say("Older Than a Month")
+            case .quarter: say("Older Than 3 Months")
+            case .half: say("Older Than 6 Months")
+            case .all: say("Everything")
             }
         }
         static let recent: [Clearing] = [.hour, .today, .day], older: [Clearing] = [.month, .quarter, .half]

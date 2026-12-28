@@ -35,7 +35,7 @@ private struct HistoryDays: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         HStack {
-                            PageTitle("History")
+                            PageHeading(say("History"))
                             Spacer()
                             #if os(macOS)
                             Menu { ClearHistory() } label: { Label("Clear", systemImage: "eraser") }
@@ -80,23 +80,22 @@ private struct HistoryDays: View {
         if let i = row.index {
             let play = row.day.plays[i]
             TrackRow(track: play.track, number: i + 1, style: .mixed, width: width, time: play.date, canBePlaying: rows?.first(where: { $0.index != nil })?.id == row.id) { [day = row.day] in
-                Player.shared.play(day.plays.map(\.track), startingAt: i, title: "History")
+                Player.shared.play(day.plays.map(\.track), startingAt: i, title: say("History"))
             }
         } else {
             HStack(alignment: .firstTextBaseline) {
-                Text(name(row.day.date)).font(.system(size: 19, weight: .bold))
+                Text(name(row.day.date)).font(.scaled(size: 19, weight: .bold))
                 Spacer()
-                Text(songs(row.day.plays.count)).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(songs(row.day.plays.count)).font(.scaled(size: 12)).foregroundStyle(.secondary)
             }
             .padding(.top, 26).padding(.bottom, 8)
         }
     }
 
     private func name(_ day: Date) -> String {
-        if Calendar.current.isDateInToday(day) { return "Today" }
-        if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
-        let sameYear = Calendar.current.isDate(day, equalTo: .now, toGranularity: .year)
-        return day.formatted(sameYear ? .dateTime.weekday(.wide).day().month(.wide) : .dateTime.day().month(.wide).year())
+        if Calendar.current.isDateInToday(day) { return say("Today") }
+        if Calendar.current.isDateInYesterday(day) { return say("Yesterday") }
+        return PartDate.weekday(day, long: true)
     }
 }
 
@@ -120,12 +119,13 @@ struct HistorySettings: View {
     @Bindable private var history = PlayHistory.shared
 
     var body: some View {
-        Section {
-            Picker("Clear Automatically", selection: $history.keepsDays) {
+        PartCard("History", note: "Cleared songs only disappear from view. Your server keeps its own play counts.") {
+            PartPicker("Clear Automatically", selection: $history.keepsDays) {
                 Text("Never").tag(0); Text("After a Week").tag(7); Text("After a Month").tag(30); Text("After 3 Months").tag(91); Text("After 6 Months").tag(182); Text("After a Year").tag(365)
             }
-            Switch("Plays From Other Devices", isOn: $history.everywhere)
-            LabeledContent("Clear Now") { Menu("Choose…") { ClearHistory() }.fixedSize() }
-        } header: { Text("History") } footer: { Text("Cleared songs only disappear from view. Your server keeps its own play counts.") }
+            .spot("Clear Automatically")
+            Switch("Plays From Other Devices", isOn: $history.everywhere).spot("Plays From Other Devices")
+            LabeledContent("Clear Now") { Menu("Choose…") { ClearHistory() }.fixedSize() }.spot("Clear Now")
+        }
     }
 }

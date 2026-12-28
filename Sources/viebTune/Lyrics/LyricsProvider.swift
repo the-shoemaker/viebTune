@@ -93,10 +93,20 @@ enum TrackMatcher {
 actor LyricsProvider {
     static let shared = LyricsProvider()
 
+    /// Whether songs may be looked up on the internet.
+    static let setting = "lyricsOnline"
+    #if STORE
+    /// Asked first: the names of songs go to somebody else's server.
+    static let standard = false, places = "LRCLIB"
+    #else
+    static let standard = true, places = say("LRCLIB and NetEase")
+    #endif
+    static var isOn: Bool { UserDefaults.standard.object(forKey: setting) as? Bool ?? standard }
+
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 8
-        config.httpAdditionalHeaders = ["User-Agent": "MusicPlayer/1.0 (macOS)"]
+        config.httpAdditionalHeaders = ["User-Agent": "\(AppInfo.name)/\(AppInfo.version) (\(AppInfo.home.absoluteString))"]
         config.waitsForConnectivity = false
         return URLSession(configuration: config)
     }()
@@ -150,11 +160,16 @@ actor LyricsProvider {
 
     /// Both sources in parallel; the richest valid result wins (LRCLIB on ties).
     private func search(_ track: TrackInfo) async -> Lyrics? {
+        guard Self.isOn else { return nil }
+        #if STORE
+        return await searchLRCLIB(track)
+        #else
         async let netease = NetEaseProvider.lyrics(for: track, session: session)
         let primary = await searchLRCLIB(track)
         if let primary, rank(primary) >= 4 { return primary } // word-synced already: done
         let secondary = await netease
         return rank(secondary) > rank(primary) ? secondary : primary
+        #endif
     }
 
     private func rank(_ lyrics: Lyrics?) -> Int {

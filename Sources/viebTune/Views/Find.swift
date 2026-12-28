@@ -5,6 +5,7 @@ struct FindInPage: ViewModifier {
     @Binding var text: String
     let prompt: String
     @Environment(\.isTopPage) private var isTop
+    @Environment(\.pageID) private var page
     @State private var id = UUID()
     #if os(iOS)
     @State private var isOpen = false
@@ -15,7 +16,7 @@ struct FindInPage: ViewModifier {
         // The field itself is in the title bar, which belongs to all pages together.
         content
             .onChange(of: isTop, initial: true) { _, top in
-                if top { Navigator.shared.finder = Finder(id: id, prompt: prompt, text: $text) } else { close() }
+                if top { Navigator.shared.finder = Finder(id: id, page: page, prompt: prompt, text: $text) } else { close() }
             }
             .onDisappear(perform: close)
         #else
@@ -23,7 +24,7 @@ struct FindInPage: ViewModifier {
         content.toolbar {
             ToolbarItem(placement: .topBarTrailing) { FindButton(text: $text, isOpen: $isOpen, prompt: prompt) }.sharedBackgroundVisibility(.hidden)
         }
-        .onAppear { if AppInfo.isDemo, let wanted = ProcessInfo.processInfo.environment["VIEBTUNE_FIND"] { isOpen = true; text = wanted } }
+        .onAppear { if AppInfo.isDemo, let wanted = AppInfo.env["VIEBTUNE_FIND"] { isOpen = true; text = wanted } }
         #endif
     }
 
@@ -38,11 +39,15 @@ private struct FindButton: View {
     @Binding var isOpen: Bool
     let prompt: String
     @FocusState private var focused: Bool
+    /// The room it takes in the bar. The bar centres what it holds and doesn't animate its size: so the room is there at once when opening,
+    /// and goes only once the glass has shrunk back, which keeps the right end in its place while the glass grows and shrinks to the left.
+    @State private var room = false
+    private static let open: CGFloat = 232, closed: CGFloat = 44
 
     var body: some View {
         HStack(spacing: 6) {
-            Button { Haptics.tap(); withAnimation(.smooth(duration: 0.3)) { isOpen = true } } label: {
-                Image(systemName: "magnifyingglass").font(.system(size: isOpen ? 13 : 18, weight: .medium)).foregroundStyle(isOpen ? .secondary : .primary)
+            Button(action: open) {
+                Image(systemName: "magnifyingglass").font(.scaled(size: isOpen ? 13 : 18, weight: .medium)).foregroundStyle(isOpen ? .secondary : .primary)
                     .frame(width: isOpen ? 16 : 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain).keyboardShortcut("f").accessibilityLabel(prompt).accessibilityHidden(isOpen)
@@ -54,13 +59,31 @@ private struct FindButton: View {
             }
         }
         .padding(.horizontal, isOpen ? 12 : 0)
-        .frame(width: isOpen ? 232 : 44, height: 44, alignment: .leading)
+        .frame(width: isOpen ? Self.open : Self.closed, height: 44, alignment: .leading)
         .clipShape(.capsule)
         .glassEffect(.regular.interactive(), in: .capsule)
+        .frame(width: room || isOpen ? Self.open : Self.closed, alignment: .trailing)
+        // Opened from elsewhere (a shortcut, the demo): the room comes along without a glide.
+        .onChange(of: isOpen) { _, now in if now, !room { withTransaction(Transaction(animation: nil)) { room = true } } }
         // Left empty, it makes itself small again.
         .onChange(of: focused) { _, now in if !now, text.isEmpty { close() } }
+        // For recording the opening and closing in the simulator, where nothing can be tapped.
+        .task {
+            guard AppInfo.isDemo, AppInfo.env["VIEBTUNE_SHOW"]?.contains("findtap") == true else { return }
+            try? await Task.sleep(for: .seconds(3)); open()
+            try? await Task.sleep(for: .seconds(1.5)); close()
+        }
     }
-    private func close() { focused = false; withAnimation(.smooth(duration: 0.25)) { isOpen = false } }
+
+    private func open() {
+        Haptics.tap()
+        withTransaction(Transaction(animation: nil)) { room = true }
+        withAnimation(.smooth(duration: 0.3)) { isOpen = true }
+    }
+    private func close() {
+        focused = false
+        withAnimation(.smooth(duration: 0.25)) { isOpen = false } completion: { if !isOpen { room = false } }
+    }
 }
 #endif
 
@@ -76,7 +99,8 @@ extension EnvironmentValues {
     @Entry var found = ""
 }
 
-struct Finder: Identifiable { let id: UUID; let prompt: String; let text: Binding<String> }
+/// `page`: where it belongs. A page that's leaving only says goodbye once it has faded away; its search button goes before that.
+struct Finder: Identifiable { let id: UUID; let page: String; let prompt: String; let text: Binding<String> }
 
 struct FindField: View {
     let finder: Finder
@@ -91,7 +115,7 @@ struct FindField: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Button(action: open) { Image(systemName: "magnifyingglass").font(.system(size: isOpen ? 13 : 16, weight: .medium)).frame(width: isOpen ? nil : side, height: side).contentShape(Rectangle()) }
+            Button(action: open) { Image(systemName: "magnifyingglass").font(.scaled(size: isOpen ? 13 : 16, weight: .medium)).frame(width: isOpen ? nil : side, height: side).contentShape(Rectangle()) }
                 .buttonStyle(.plain).foregroundStyle(isOpen ? .secondary : .primary)
                 .keyboardShortcut("f").help("\(finder.prompt) (⌘F)").accessibilityLabel(finder.prompt)
             if isOpen {
@@ -99,7 +123,8 @@ struct FindField: View {
                     .onAppear { focused = true }
                     #if os(macOS)
                     .background { TakesFocus() }
-                    .onExitCommand(perform: close)
+                    // Esc empties it and stays in it. Once it's empty, Esc leaves it, and it makes itself small again.
+                    .onExitCommand { if finder.text.wrappedValue.isEmpty { close() } else { finder.text.wrappedValue = "" } }
                     #else
                     .submitLabel(.done).textInputAutocapitalization(.never)
                     #endif
@@ -109,7 +134,7 @@ struct FindField: View {
         }
         .padding(.horizontal, isOpen ? 10 : 0)
         .frame(width: isOpen ? width : side)
-        .onAppear { if AppInfo.isDemo, let text = ProcessInfo.processInfo.environment["VIEBTUNE_FIND"] { isOpen = true; finder.text.wrappedValue = text } }
+        .onAppear { if AppInfo.isDemo, let text = AppInfo.env["VIEBTUNE_FIND"] { isOpen = true; finder.text.wrappedValue = text } }
         // Left empty, it makes itself small again.
         .onChange(of: focused) { _, now in if !now, finder.text.wrappedValue.isEmpty { withAnimation(.smooth(duration: 0.25)) { isOpen = false } } }
     }
@@ -120,6 +145,10 @@ struct FindField: View {
     }
     private func close() {
         focused = false
+        #if os(macOS)
+        // At once, not only when the field has shrunk away.
+        if let window = NSApp.currentEvent?.window ?? NSApp.keyWindow, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
+        #endif
         withAnimation(.smooth(duration: 0.25)) { finder.text.wrappedValue = ""; isOpen = false }
     }
 }
@@ -133,6 +162,8 @@ struct NothingFound: View {
 extension EnvironmentValues {
     /// False for pages waiting behind the one you see.
     @Entry var isTopPage = true
+    /// Which of the open pages this is.
+    @Entry var pageID = ""
     /// Nothing lies over this page: its rows can be swiped.
     @Entry var isInFront = true
 }

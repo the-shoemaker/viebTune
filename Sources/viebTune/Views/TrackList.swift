@@ -26,7 +26,7 @@ struct TrackRow: View {
     #endif
     private var showsRatings: Bool { Extras.shared.ratings }
     @Environment(\.sortedBy) private var sortedBy
-    private var told: String? { time != nil ? nil : sortedBy?.detail(track) ?? (Extras.shared.plays && (track.plays ?? 0) > 0 ? playCount(track.plays ?? 0) : nil) }
+    private var told: String? { time != nil ? nil : (sortedBy == .rating && width > 520 ? nil : sortedBy?.detail(track)) ?? (Extras.shared.plays && (track.plays ?? 0) > 0 ? playCount(track.plays ?? 0) : nil) }
     private var player: Player { .shared }
     private var nav: Navigator { .shared }
 
@@ -35,8 +35,8 @@ struct TrackRow: View {
         if isTouch || !touched { Text(track.artistName).lineLimit(1) } else { ArtistLink(item: track) }
     }
 
-    private func clock(_ time: Date) -> some View { Text(time, format: .dateTime.hour().minute()).font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).fixedSize() }
-    private var column: CGFloat { time != nil ? 40 : max(20, (CGFloat(String(highest).count) * rowFont * 0.64).rounded(.up)) }
+    private func clock(_ time: Date) -> some View { Text(PartDate.time(time)).font(.scaled(size: 11)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).fixedSize() }
+    private var column: CGFloat { time != nil ? (PartDate.uses12Hours ? 58 : 40) : max(20, (CGFloat(String(highest).count) * rowFont * 0.64).rounded(.up)) }
     private var gap: CGFloat { time != nil ? 12 : 8 }
 
     var body: some View {
@@ -47,7 +47,7 @@ struct TrackRow: View {
                 if let time { clock(time).hidden() }
                 if hovering {
                     Button { isCurrent ? player.toggle() : play() } label: {
-                        Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 12)).frame(width: 20, height: 26, alignment: time == nil ? .leading : .center).contentShape(Rectangle())
+                        Image(systemName: isCurrent && player.isPlaying ? "pause.fill" : "play.fill").font(.scaled(size: 12)).frame(width: 20, height: 26, alignment: time == nil ? .leading : .center).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Play")
@@ -64,8 +64,8 @@ struct TrackRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title).fontWeight(isCurrent ? .semibold : .regular).foregroundStyle(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)).lineLimit(1)
                 if style == .mixed || (track.originalTitle != nil && track.originalTitle != track.grandparentTitle) {
-                    FadingLine(fact: width <= 520 ? told : nil, isColumn: true) { artist }.font(.system(size: rowFont - 1.5)).foregroundStyle(.secondary)
-                } else if width <= 520, let told { Text(told).font(.system(size: rowFont - 1.5)).foregroundStyle(.secondary).lineLimit(1) }
+                    FadingLine(fact: width <= 520 ? told : nil, isColumn: true) { artist }.font(.scaled(size: rowFont - 1.5)).foregroundStyle(.secondary)
+                } else if width <= 520, let told { Text(told).font(.scaled(size: rowFont - 1.5)).foregroundStyle(.secondary).lineLimit(1) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if style == .mixed, width > 620 {
@@ -76,24 +76,28 @@ struct TrackRow: View {
             if width > 520, showsRatings {
                 let rated = LibraryStore.shared.stars(track) > 0
                 // Only built when there's something to see; most rows in a long list never need it.
-                Group { if rated || touched { Stars(item: track, size: 10).opacity(hovering || rated ? 1 : 0) } }.frame(width: 76, alignment: .trailing)
+                // Its place stays free, or the columns wouldn't line up.
+                ZStack { if rated || touched { Stars(item: track, size: 10).opacity(hovering || rated ? 1 : 0) } }.frame(width: 76, alignment: .trailing)
             }
-            if width > 520, sortedBy != nil || Extras.shared.plays, time == nil { ColumnFact(told ?? "").font(.system(size: rowFont - 2)).foregroundStyle(.secondary).frame(width: 112, alignment: .trailing).transition(.opacity) }
+            if width > 520, sortedBy != nil || Extras.shared.plays, time == nil { ColumnFact(told ?? "").font(.scaled(size: rowFont - 2)).foregroundStyle(.secondary).frame(width: 112, alignment: .trailing).transition(.opacity) }
+            if width <= 520 { RatingMark(item: track, size: 12) }
             ZStack { DownloadMark(item: track, size: isTouch ? 13 : 12) }.frame(width: width > 620 ? 16 : nil)
             Text(track.seconds.clock).foregroundStyle(.secondary).monospacedDigit().frame(width: 46, alignment: .trailing)
             if !isTouch, !touched { Color.clear.frame(width: 22, height: 22) } else {
-            Menu { FadeInItem(play: play); MixItem(song: track); ItemMenu(item: track, playlist: playlist) } label: { Image(systemName: "ellipsis").frame(width: 22, height: 22).contentShape(Rectangle()) }
+            Menu { FadeInItem(play: play); MixItem(song: track); ItemMenu(item: track, playlist: playlist) } label: { Image(systemName: "ellipsis").frame(width: isTouch ? 44 : 22, height: isTouch ? 48 : 22).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
+                // Missing it would play the song: easy to hit, without taking more room.
+                .padding(.horizontal, isTouch ? -11 : 0)
                 .opacity(hovering || isTouch ? 1 : 0)
                 .foregroundStyle(isTouch ? .secondary : .primary)
                 .accessibilityLabel("More")
             }
         }
-        .font(.system(size: rowFont))
+        .font(.scaled(size: rowFont))
         .opacity(player.isAvailable(track) ? 1 : 0.35)
         .padding(.horizontal, isTouch ? 0 : 10)
-        .frame(height: (style == .mixed ? 48 : 40) + (isTouch ? 8 : 0))
+        .frame(height: ((style == .mixed ? 48 : 40) + (isTouch ? 8 : 0)) * TextScale.now)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(hovering ? 0.07 : 0)))
         .overlay(alignment: .bottom) { RowLine(hidden: hovering).padding(.leading, column + gap + (style == .mixed ? 48 : 0) + rowInset).padding(.trailing, rowInset) }
         .contentShape(Rectangle())
@@ -107,6 +111,7 @@ struct TrackRow: View {
         }
         .modifier(DragSong(key: track.ratingKey, on: touched))
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, play)
         .modifier(RowSwipes(item: track, playlist: playlist))
     }
@@ -144,7 +149,7 @@ struct TrackList: View {
             ForEach(tracks.indices.map { Row(id: ids?[$0].uuidString ?? tracks[$0].id, index: $0) }) { row in
                 let i = row.index, track = tracks[i]
                 if style == .album, discs.count > 1, i == 0 || tracks[i - 1].discNumber != track.discNumber {
-                    Text("Disc \(track.discNumber ?? 1)").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                    Text("Disc \(track.discNumber ?? 1)").font(.scaled(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                         .padding(.leading, rowInset).padding(.top, i == 0 ? 0 : 16).padding(.bottom, 4)
                 }
                 TrackRow(track: track, number: style == .album ? track.index ?? i + 1 : i + 1, style: style, playlist: playlist, width: width, time: times?[i], highest: highest) {

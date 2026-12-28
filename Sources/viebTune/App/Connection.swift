@@ -53,11 +53,11 @@ enum Quality: String, CaseIterable, Identifiable, Codable {
     var kbps: Int? { switch self { case .automatic, .original: nil; case .high: 320; case .medium: 192; case .low: 128 } }
     var title: String {
         switch self {
-        case .automatic: "Automatic"
-        case .original: "Original"
-        case .high: "High (320 kbps)"
-        case .medium: "Medium (192 kbps)"
-        case .low: "Low (128 kbps)"
+        case .automatic: say("Automatic")
+        case .original: say("Original")
+        case .high: say("High (320 kbps)")
+        case .medium: say("Medium (192 kbps)")
+        case .low: say("Low (128 kbps)")
         }
     }
 
@@ -95,6 +95,39 @@ enum Storage {
         var values = URLResourceValues(); values.isExcludedFromBackup = true
         try? dir.setResourceValues(values)
         return dir
+    }
+    /// Reads what was written down earlier. A file nobody can make sense of is put aside instead of being written over.
+    static func read<T: Decodable>(_ type: T.Type, _ file: URL) -> T? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        if let kept = try? JSONDecoder().decode(type, from: data) { return kept }
+        let aside = file.appendingPathExtension("unreadable")
+        try? FileManager.default.removeItem(at: aside)
+        try? FileManager.default.moveItem(at: file, to: aside)
+        return nil
+    }
+
+    /// Lets go of what hasn't been used for longest once a folder has grown past its limit.
+    static func prune(_ folder: URL, limit: Int, keeping kept: Set<String> = []) {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .contentModificationDateKey]
+        let all = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? []).compactMap { file in
+            (try? file.resourceValues(forKeys: keys)).map { (file: file, size: $0.totalFileAllocatedSize ?? 0, date: $0.contentModificationDate ?? .distantPast) }
+        }
+        var total = all.reduce(0) { $0 + $1.size }
+        guard total > limit else { return }
+        for one in all.sorted(by: { $0.date < $1.date }) where total > limit / 5 * 4 && !kept.contains(one.file.lastPathComponent) {
+            try? FileManager.default.removeItem(at: one.file)
+            total -= one.size
+        }
+    }
+
+    /// Once after starting, when nothing else is waiting.
+    static func tidyLater() {
+        Task.detached(priority: .background) {
+            try? await Task.sleep(for: .seconds(8))
+            PictureFiles.tidy()
+            prune(AnswerCache.directory, limit: 300 << 20, keeping: ["library.snapshot"])
+            prune(folder("Found Lyrics"), limit: 100 << 20)
+        }
     }
     static var free: Int64 {
         let home = URL(fileURLWithPath: NSHomeDirectory())

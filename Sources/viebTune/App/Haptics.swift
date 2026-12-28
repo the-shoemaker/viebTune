@@ -53,6 +53,14 @@ enum Haptics {
         case .generic: soft.impactOccurred()
         }
     }
-    static func tap() { if enabled { light.impactOccurred(intensity: 0.7) } }
+    /// Pressing something that opens a page or starts music: always the same, wherever it is. So the navigator and the player do it, not each button.
+    /// A button that does it too is still felt once.
+    static func tap() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard enabled, now - lastTap > 0.1 else { return }
+        lastTap = now
+        light.impactOccurred(intensity: 0.7)
+    }
+    private static var lastTap: TimeInterval = 0
     #endif
 }

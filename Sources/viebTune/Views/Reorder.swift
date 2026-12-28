@@ -9,8 +9,12 @@ struct ReorderList<Entry: Identifiable, Row: View>: View {
 
     private struct Drag { let id: Entry.ID, from: Int; var way: CGFloat, target: Int }
     @State private var drag: Drag?
+    /// The one moved last lies on top until it has landed, and after that it makes no difference.
+    @State private var onTop: Entry.ID?
     /// Falls back by itself when the system takes the touch away.
     @GestureState private var holding = false
+    /// Put back with Escape: the rest of this drag does nothing.
+    @State private var cancelled = false
 
     private func top(_ i: Int, _ id: Entry.ID) -> CGFloat {
         guard let drag else { return CGFloat(i) * rowHeight }
@@ -41,7 +45,7 @@ struct ReorderList<Entry: Identifiable, Row: View>: View {
                 .overlay(alignment: .bottom) { if !up, i < entries.count - 1 { Divider().padding(.leading, 52) } }
                 .scaleEffect(up ? 1.02 : 1)
                 .offset(y: top(i, entry.id))
-                .zIndex(up ? 1 : 0)
+                .zIndex(onTop == entry.id ? 1 : 0)
                 .animation(up ? nil : .spring(response: 0.3, dampingFraction: 0.82), value: top(i, entry.id))
                 .transition(.opacity)
                 .accessibilityAction(named: "Move Up") { if i > 0 { move(i, i - 1) } }
@@ -49,13 +53,20 @@ struct ReorderList<Entry: Identifiable, Row: View>: View {
             }
         }
         .onChange(of: holding) { if !holding { drop() } }
+        .onDisappear { if drag != nil { DragCancel.shared.ended() } }
     }
 
     private func sorting(_ entry: Entry, _ i: Int) -> some Gesture {
         DragGesture(minimumDistance: 1, coordinateSpace: .global)
             .updating($holding) { _, holding, _ in holding = true }
             .onChanged { value in
-                if drag == nil { Haptics.lift(); withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { drag = Drag(id: entry.id, from: i, way: 0, target: i) } }
+                guard !cancelled else { return }
+                if drag == nil {
+                    Haptics.lift()
+                    onTop = entry.id
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) { drag = Drag(id: entry.id, from: i, way: 0, target: i) }
+                    DragCancel.shared.began(putBack)
+                }
                 guard var now = drag, now.id == entry.id else { return }
                 now.way = value.translation.height
                 let exact = lifted(now) / rowHeight
@@ -65,8 +76,17 @@ struct ReorderList<Entry: Identifiable, Row: View>: View {
             }
     }
 
+    private func putBack() {
+        guard drag != nil else { return }
+        cancelled = true
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { drag = nil }
+        Haptics.tick()
+    }
+
     private func drop() {
+        cancelled = false
         guard let done = drag else { return }
+        DragCancel.shared.ended()
         withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
             drag = nil
             if done.target != done.from { move(done.from, done.target) }

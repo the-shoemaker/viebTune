@@ -139,7 +139,7 @@ final class Karaoke {
         guard let stems = Self.shelf.stems(item.cacheName) else { return }
         let share = stems.share
         if abs(share - progress) > 0.005 { progress = share }
-        if stems.isBroken { if problem == nil { problem = "This song can’t be taken apart." } } else if problem != nil { problem = nil }
+        if stems.isBroken { if problem == nil { problem = say("This song can’t be taken apart.") } } else if problem != nil { problem = nil }
         let at = Player.shared.position
         if !isHeard, Player.shared.isPlaying, stems.isOpen, !stems.isBroken, stems.ready(from: at + 0.6) >= Self.shelf.needed(stems.duration - at), Date().timeIntervalSince(swapped) > 1.5 { swapped = Date(); Player.shared.refreshAudio() }
     }
@@ -214,7 +214,7 @@ final class Karaoke {
                     if UIApplication.shared.applicationState != .active { try? await Task.sleep(for: .seconds(1)); continue }
                     #endif
                     NSLog("Karaoke: \(error)")
-                    if quick == nil { problem = "Karaoke couldn’t start. \(error.localizedDescription)"; worker = nil; return }
+                    if quick == nil { problem = say("Karaoke couldn’t start. \(error.localizedDescription)"); worker = nil; return }
                     stems.fail()
                 }
             }

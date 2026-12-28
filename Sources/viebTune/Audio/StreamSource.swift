@@ -81,9 +81,6 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         }
     }
 
-    // Read position of the decoder (only touched from the decoding thread).
-    private var readPosition: Int64 = 0
-
     /// `cacheName` identifies the exact file, so a replay needs no network. Nil: don't keep it.
     init(url: URL, others: [URL] = [], headers: [String: String], cacheName: String?, converted: Bool = false, least: Int64 = 0) {
         self.converted = converted; self.least = least
@@ -149,9 +146,23 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     func interrupt() { cond.withLock { interrupted = true; cond.broadcast() } }
     func endInterruption() { cond.withLock { interrupted = false } }
 
-    // MARK: Reading (decoder thread)
+    // MARK: Reading (decoder threads)
 
-    func read(into buffer: UnsafeMutablePointer<UInt8>, count: Int) -> Int {
+    /// Where one decoder is in the file. Two can read the same one at once, each at its own place.
+    final class Reader {
+        let source: StreamSource
+        private var position: Int64 = 0
+        init(_ source: StreamSource) { self.source = source }
+        func read(into buffer: UnsafeMutablePointer<UInt8>, count: Int) -> Int {
+            let got = source.read(into: buffer, count: count, at: position)
+            if got > 0 { position += Int64(got) }
+            return got
+        }
+        func seek(to offset: Int64) -> Int64 { position = offset; return offset }
+        func size() -> Int64 { source.size() }
+    }
+
+    private func read(into buffer: UnsafeMutablePointer<UInt8>, count: Int, at readPosition: Int64) -> Int {
         cond.lock()
         defer { cond.unlock() }
         while true {
@@ -160,9 +171,7 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             if let range = ranges.first(where: { $0.contains(readPosition) }) {
                 let n = min(Int64(count), range.upperBound - readPosition)
                 let got = pread(file, buffer, Int(n), off_t(readPosition))
-                guard got > 0 else { return -1 }
-                readPosition += Int64(got)
-                return got
+                return got > 0 ? got : -1
             }
             if state != .loading { return -1 }
             // Not there yet. Wait if the download is about to reach it, otherwise fetch it directly.
@@ -172,13 +181,8 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         }
     }
 
-    func seek(to offset: Int64) -> Int64 {
-        readPosition = offset
-        return offset
-    }
-
     /// Waits for the response headers; -1 when the server doesn't say.
-    func size() -> Int64 {
+    private func size() -> Int64 {
         cond.lock()
         defer { cond.unlock() }
         while total < 0, !cancelled, !interrupted, state == .loading, ranges.isEmpty { cond.wait(until: Date().addingTimeInterval(1)) }
@@ -269,6 +273,10 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     }
 
     // MARK: URLSessionDataDelegate
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
+        HTTP.redirected(request, from: response.url ?? task.originalRequest?.url)
+    }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
         accept(dataTask, response)
@@ -388,7 +396,7 @@ enum Bandwidth {
 enum AudioCache {
     static let directory: URL = {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("\(Bundle.main.bundleIdentifier ?? "viebOmatics")/Audio", isDirectory: true)
+            .appendingPathComponent("\(AppInfo.id)/Audio", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // Leftovers from a crash.
         for url in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] where url.pathExtension == "part" {
@@ -404,7 +412,9 @@ enum AudioCache {
     }
 
     static func fileName(_ key: String) -> String {
-        SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        // Asked for every row of a list without a connection, so it has to be quick.
+        let digits = Array("0123456789abcdef".utf8)
+        return String(decoding: SHA256.hash(data: Data(key.utf8)).prefix(16).flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] }, as: UTF8.self)
     }
 
     /// Here in full, downloaded or just cached.
@@ -448,16 +458,17 @@ final class AudioDecoder {
     enum Failure: Error { case source, refused, format }
 
     let source: StreamSource
+    private let reader: StreamSource.Reader
     private let handle: OpaquePointer
 
     init(source: StreamSource, hint: String, rate: Int) throws {
         self.source = source
-        _ = source.seek(to: 0)
+        reader = StreamSource.Reader(source)
         let io = VOSource(
-            context: Unmanaged.passUnretained(source).toOpaque(),
-            read: { Int32(Unmanaged<StreamSource>.fromOpaque($0!).takeUnretainedValue().read(into: $1!, count: Int($2))) },
-            seek: { Unmanaged<StreamSource>.fromOpaque($0!).takeUnretainedValue().seek(to: $1) },
-            size: { Unmanaged<StreamSource>.fromOpaque($0!).takeUnretainedValue().size() })
+            context: Unmanaged.passUnretained(reader).toOpaque(),
+            read: { Int32(Unmanaged<StreamSource.Reader>.fromOpaque($0!).takeUnretainedValue().read(into: $1!, count: Int($2))) },
+            seek: { Unmanaged<StreamSource.Reader>.fromOpaque($0!).takeUnretainedValue().seek(to: $1) },
+            size: { Unmanaged<StreamSource.Reader>.fromOpaque($0!).takeUnretainedValue().size() })
         var error: Int32 = 0
         guard let handle = vo_open(io, hint, Int32(rate), &error) else {
             throw error == VO_ERROR_SOURCE ? Self.reason(source) : Failure.format

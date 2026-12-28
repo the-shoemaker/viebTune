@@ -7,12 +7,13 @@ PlayerApp.main()
 struct PlayerApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
+    init() { _ = AppScreens.usedBefore }
+
     var body: some Scene {
         Window("viebTune", id: "main") { RootView() }
             .defaultSize(width: 1240, height: 800)
             .windowToolbarStyle(.unified)
-            .commands { PlayerCommands() }
-        Settings { SettingsView() }
+            .commands { SidebarCommands(); PlayerCommands() }
     }
 }
 
@@ -21,11 +22,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var clicks: Any?
     private let scrolling = ScrollStart()
     private let edge = SidebarEdge()
+    private let fullBar = FullScreenBar()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
         if AppInfo.isDemo { NSApp.setActivationPolicy(.accessory); NSApp.windows.forEach { $0.orderBack(nil) } }
         scrolling.watch(); edge.watch()
+        #if DEV
+        if AppInfo.env["VIEBTUNE_GREYBAR"] == nil { fullBar.watch() } // to see it the way it was
+        #else
+        fullBar.watch()
+        #endif
+        Storage.tidyLater()
+        #if canImport(Sparkle)
+        _ = Updater.shared // before the welcome, which asks about it
+        #endif
+        AppScreens.welcome()
         // A click anywhere else leaves the text field, so space works for the player again.
         clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
             if let window = event.window, window.attachedSheet == nil, let editor = window.firstResponder as? NSText {
@@ -39,6 +51,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, !(event.window?.firstResponder is NSText) else { return event }
             switch event.keyCode {
             case 49:
+                // In the settings, in a dialog, or with a button chosen by the keyboard, space is for that.
+                let elsewhere = MainActor.assumeIsolated {
+                    guard let window = event.window else { return false }
+                    return window.identifier?.rawValue.hasPrefix("main") != true || window.attachedSheet != nil || window.sheetParent != nil
+                        || (NSApp.isFullKeyboardAccessEnabled && window.firstResponder !== window)
+                }
+                if elsewhere { return event }
                 MainActor.assumeIsolated { if !event.isARepeat { Player.shared.toggle() } }
                 return nil
             case 125, 126:
@@ -64,24 +83,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Music keeps playing with the window closed; clicking the Dock icon brings it back.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    func applicationDidBecomeActive(_ notification: Notification) { LibraryStore.shared.lookForNews() }
+    func applicationDidBecomeActive(_ notification: Notification) { LibraryStore.shared.lookForNews(); AppScreens.shared.check() }
 
     func applicationWillTerminate(_ notification: Notification) {
         Player.shared.pause()
         Player.shared.save()
         Player.finishSaving()
+        Downloads.shared.finishSaving()
     }
 }
 
 struct PlayerCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
     private var player: Player { .shared }
     private var nav: Navigator { .shared }
     private var back: Int { Extras.shared.skipBack > 0 ? Extras.shared.skipBack : 10 }
     private var ahead: Int { Extras.shared.skipAhead > 0 ? Extras.shared.skipAhead : 10 }
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About \(AppInfo.name)") { SettingsWindow.show("about") }
+            #if canImport(Sparkle)
+            UpdateCommand()
+            #endif
+        }
+        CommandGroup(replacing: .appSettings) { Button("Settings…") { SettingsWindow.show() }.keyboardShortcut(",") }
         CommandGroup(replacing: .newItem) {
-            Button("New Playlist…") { nav.prompt = .newPlaylist([]) }.keyboardShortcut("n")
+            Button("New Playlist…") { openWindow(id: "main"); nav.prompt = .newPlaylist([]) }.keyboardShortcut("n").disabled(!LibraryStore.shared.canEdit)
         }
         CommandMenu("Controls") {
             Button(player.isPlaying ? "Pause" : "Play") { player.toggle() }.keyboardShortcut("p")
@@ -91,10 +119,10 @@ struct PlayerCommands: Commands {
             Button("Skip Ahead \(ahead) Seconds") { player.skip(by: Double(ahead)) }.keyboardShortcut(.rightArrow, modifiers: [.command, .option])
             Button("Skip Back \(back) Seconds") { player.skip(by: -Double(back)) }.keyboardShortcut(.leftArrow, modifiers: [.command, .option])
             Divider()
-            Button("Volume Up") { player.muted = false; player.volume = min(1, player.volume + 0.06) }.keyboardShortcut(.upArrow)
-            Button("Volume Down") { player.volume = max(0, player.volume - 0.06) }.keyboardShortcut(.downArrow)
+            Button("Volume Up") { withAnimation(.smooth(duration: 0.16)) { player.muted = false; player.volume = min(1, player.volume + 0.06) } }.keyboardShortcut(.upArrow)
+            Button("Volume Down") { withAnimation(.smooth(duration: 0.16)) { player.volume = max(0, player.volume - 0.06) } }.keyboardShortcut(.downArrow)
             Divider()
-            Button("Karaoke") { if KaraokeModel.shared.state == .ready { Karaoke.shared.toggle() } else { nav.showStage(true); LibraryStore.shared.notice = "The microphone button beside the queue sets up karaoke." } }.keyboardShortcut("k")
+            Button("Karaoke") { if KaraokeModel.shared.state == .ready { Karaoke.shared.toggle() } else { nav.showStage(true); LibraryStore.shared.notice = say("The microphone button beside the queue sets up karaoke.") } }.keyboardShortcut("k")
             Button("Shuffle") { player.toggleShuffle() }.keyboardShortcut("s")
             Button("Repeat") { player.cycleRepeat() }.keyboardShortcut("r")
         }
@@ -103,7 +131,7 @@ struct PlayerCommands: Commands {
             Button("Queue") { nav.toggleQueue() }.keyboardShortcut("u", modifiers: [.command, .option])
             Button("Full Player") { nav.showStage(!nav.stage) }.keyboardShortcut("f", modifiers: [.command, .shift])
             Button("Back") { nav.back() }.keyboardShortcut("[")
-            Button("Reload Library") { LibraryStore.shared.reload() }.keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("Reload Library") { Task { await LibraryStore.shared.loadAgain() } }.keyboardShortcut("r", modifiers: [.command, .shift])
             Divider()
         }
     }

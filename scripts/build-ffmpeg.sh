@@ -18,7 +18,7 @@ if [[ "$PLATFORM" != macos ]]; then
   FLAGS="-arch arm64 -isysroot $(xcrun --sdk "$PLATFORM" --show-sdk-path) $FLAGS"
   CROSS=(--enable-cross-compile --target-os=darwin --cc="$(xcrun --sdk "$PLATFORM" -f clang)")
 fi
-STAMP="$OUT/.built-$VERSION-1"
+STAMP="$OUT/.built-$VERSION-2"
 [[ -f "$STAMP" ]] && exit 0
 
 SRC="$CACHE/ffmpeg-src/$PLATFORM"
@@ -35,7 +35,7 @@ mkdir -p "$SRC"
 tar xf "$TARBALL" -C "$SRC" --strip-components 1
 cd "$SRC"
 
-DEMUXERS=(aac ac3 aiff amr ape asf asf_o au avi caf concat dsf dts dtshd eac3 flac iff matroska mlp mov mp3 mpc mpc8 mpegts ogg oma rm sbc sox tak tta truehd voc w64 wav wsd wv xwma)
+DEMUXERS=(aac ac3 aiff amr ape asf asf_o au avi caf dsf dts dtshd eac3 flac iff matroska mlp mov mp3 mpc mpc8 mpegts ogg oma rm sbc sox tak tta truehd voc w64 wav wsd wv xwma)
 DECODERS=(aac aac_latm ac3 eac3 alac amrnb amrwb ape atrac1 atrac3 atrac3al atrac3p atrac3pal cook dca
   dsd_lsbf dsd_lsbf_planar dsd_msbf dsd_msbf_planar flac mace3 mace6 mlp mp1float mp2float mp3float mp3adufloat mp3on4float
   mpc7 mpc8 opus qdm2 ra_144 ra_288 ralf sbc shorten sipr tak truehd tta vorbis wavpack wmalossless wmapro wmav1 wmav2 wmavoice 'pcm_*' 'adpcm_*')

@@ -16,28 +16,31 @@ struct PageView: View {
         case .home: HomePage()
         case .history: HistoryPage(client: client, library: library)
         case .downloaded: DownloadedPage()
-        case .artists: GridPage(title: "Artists", items: store.artists, kind: .artist)
-        case .albums: GridPage(title: "Albums", items: store.albums, kind: .album)
-        case .playlists: GridPage(title: "Playlists", items: store.playlists, kind: .playlist, emptyText: "No playlists yet.")
+        case .requests: RequestsPage()
+        case .rated: RatedPage()
+        case .artists: GridPage(title: say("Artists"), items: store.artists, kind: .artist, memory: "Artists")
+        case .albums: GridPage(title: say("Albums"), items: store.albums, kind: .album, memory: "Albums")
+        case .playlists: GridPage(title: say("Playlists"), items: store.playlists, kind: .playlist, emptyText: say("No Playlists Yet"), emptyHint: say("Put songs together the way you like to hear them."), memory: "Playlists")
         case .artistCollections, .albumCollections:
             let type = route == .artistCollections ? "artist" : "album"
-            GridPage(title: type == "artist" ? "Artist Collections" : "Album Collections", items: store.collections?.filter { $0.subtype == type }, kind: .collection,
-                     emptyText: "No collections yet. Add \(type)s from their menu.")
+            GridPage(title: type == "artist" ? say("Artist Collections") : say("Album Collections"), items: store.collections?.filter { $0.subtype == type }, kind: .collection,
+                     emptyText: say("No Collections Yet"), emptyHint: type == "artist" ? say("Put artists together with Add to Collection in their menu.") : say("Put albums together with Add to Collection in their menu."),
+                     memory: type == "artist" ? "Artist Collections" : "Album Collections")
         case .collection(let item):
-            Findable(prompt: "Find in Collection") { Loading(id: [item.ratingKey, "\(store.playlistRevision)"], early: []) { try await client.collectionItems(item.ratingKey) } content: { items in
+            Findable(prompt: say("Find in Collection")) { Loading(id: [item.ratingKey, "\(store.playlistRevision)"], early: []) { try await client.collectionItems(item.ratingKey) } content: { items in
                 CollectionPage(item: item, items: items)
             } }.background(alignment: .top) { CoverWash(path: item.thumb) }
         case .tags(let kind):
             TagsBrowser(kind: kind, client: client, library: library).id(kind)
         case .tag(let kind, let tag):
-            Findable(prompt: "Find in \(tag.title)") { Loading(id: route) { try await client.tagItems(kind, tag: tag.id, library: library, limit: nil) } content: {
+            Findable(prompt: say("Find in \(tag.title)")) { Loading(id: route) { try await client.tagItems(kind, tag: tag.id, library: library, limit: nil) } content: {
                 TagPage(kind: kind, tag: tag, items: $0, client: client, library: library)
             } }.background(alignment: .top) { TopWash(strength: 0.8) { TileGlow(hue: TileCovers.of(kind, library: library).look(tag, isArtist: kind.isArtist).hue) } }
         case .covers(let title, let items, let sort):
             GridPage(title: title, items: items, kind: items.first?.kind ?? .album, sort: sort).id(title)
         case .songs(let title, let items): SongsPage(title: title, items: items).id(title)
         case .folder(let id, let title):
-            Findable(prompt: "Find in Folder") { Loading(id: route) { try await client.folder(library, parent: id) } content: { FolderPage(route: route, title: title, items: $0) } }
+            Findable(prompt: say("Find in Folder")) { Loading(id: route) { try await client.folder(library, parent: id) } content: { FolderPage(route: route, title: title, items: $0) } }
         case .artist(let id, let name): ArtistPage(id: id, name: name, client: client, library: library).id(id)
         case .album(let id): AlbumPage(id: id, client: client).id(id)
         case .playlist(let id): PlaylistPage(id: id, client: client).id(id)
@@ -49,22 +52,24 @@ struct CollectionPage: View {
     let item: Item
     let items: [Item]
     @AppStorage("sort.collection") private var order = Sorting(.title)
+    @State private var filter = RatingFilter.all
     @Environment(\.found) private var find
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        let found = items.found(by: find)
+        let found = filter.among(items).found(by: find)
         let kind: Item.Kind = item.subtype == "artist" ? .artist : .album
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 if find.isEmpty || sizeClass != .compact { Header(item: item, title: item.title, subtitle: nil, detail: { var all = item; if !items.isEmpty { all.count = items.count }; return all.holds ?? "" }()) }
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text(kind == .artist ? "Artists" : "Albums").font(.system(size: 19, weight: .bold))
+                        Text(kind == .artist ? "Artists" : "Albums").font(.scaled(size: 19, weight: .bold))
                         Spacer()
+                        if items.count > 1 { RatingFilterMenu(filter: $filter) }
                         ArrangeControls(order: $order, options: SortOrder.options(for: kind))
                     }
-                    if found.isEmpty, !find.isEmpty { NothingFound(text: find) }
+                    if found.isEmpty, !find.isEmpty { NothingFound(text: find) } else if found.isEmpty, filter != .all { NoneRated() }
                     Covers(items: order.sort(found), collection: item).environment(\.sortedBy, order.order)
                 }
                 .modifier(AfterCover())
@@ -89,10 +94,12 @@ struct Header<Extra: View>: View {
     let tile: TileLook?
     let play: ((Bool) -> Void)?
     let extra: Extra
+    /// Nothing in it to play or to download.
+    var isEmpty = false
 
-    init(item: Item?, title: String, subtitle: (text: String, action: () -> Void)?, detail: String, facts: [Fact?] = [], badge: String = "", key: String? = nil, tile: TileLook? = nil,
+    init(item: Item?, title: String, subtitle: (text: String, action: () -> Void)?, detail: String, facts: [Fact?] = [], badge: String = "", key: String? = nil, tile: TileLook? = nil, isEmpty: Bool = false,
          play: ((Bool) -> Void)? = nil, @ViewBuilder extra: () -> Extra = { EmptyView() }) {
-        self.item = item; self.title = title; self.subtitle = subtitle; self.detail = detail; self.facts = facts.compactMap { $0 }; self.badge = badge; self.key = key ?? item?.ratingKey; self.tile = tile; self.play = play; self.extra = extra()
+        self.item = item; self.title = title; self.subtitle = subtitle; self.detail = detail; self.facts = facts.compactMap { $0 }; self.badge = badge; self.key = key ?? item?.ratingKey; self.tile = tile; self.play = play; self.extra = extra(); self.isEmpty = isEmpty
     }
 
     private func start(_ shuffled: Bool) {
@@ -161,16 +168,16 @@ struct Header<Extra: View>: View {
     }
 
     @ViewBuilder private var texts: some View {
-        Text(title).font(.system(size: isNarrow ? 23 : 34, weight: .bold)).tracking(isNarrow ? 0 : -0.4).lineLimit(isNarrow ? 3 : 2).minimumScaleFactor(0.6).textSelection(.enabled)
+        Text(title).font(.scaled(size: isNarrow ? 23 : 34, weight: .bold)).tracking(isNarrow ? 0 : -0.4).lineLimit(isNarrow ? 3 : 2).minimumScaleFactor(0.6).textSelection(.enabled).accessibilityAddTraits(.isHeader)
         if let subtitle {
-            LinkText(subtitle.text, action: subtitle.action).font(.system(size: isNarrow ? 18 : 21, weight: .medium)).foregroundStyle(.primary.opacity(0.75))
+            LinkText(subtitle.text, action: subtitle.action).font(.scaled(size: isNarrow ? 18 : 21, weight: .medium)).foregroundStyle(.primary.opacity(0.75))
         }
         if !detail.isEmpty || !badge.isEmpty {
             HStack(spacing: 8) {
                 if !detail.isEmpty { Text(detail).lineLimit(1) }
                 if !badge.isEmpty { FormatBadge(text: badge) }
             }
-            .font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 2)
+            .font(.scaled(size: 13)).foregroundStyle(.secondary).padding(.top, 2)
         }
         if !facts.isEmpty { FactLine(facts: facts).padding(.top, 5) }
     }
@@ -178,12 +185,12 @@ struct Header<Extra: View>: View {
     private func label(_ title: String, _ symbol: String) -> some View { PlayLabel(title: title, symbol: symbol, isNarrow: isNarrow) }
 
     @ViewBuilder private var buttons: some View {
-        Button { start(false) } label: { label("Play", "play.fill") }
+        Button { start(false) } label: { label(say("Play"), "play.fill") }
             .buttonStyle(PrimaryButton())
-            .fontWeight(.semibold)
-        Button { start(true) } label: { label("Shuffle", "shuffle") }
-            .buttonStyle(QuietButton()).fontWeight(.semibold).help("Play in random order")
-        if let item { DownloadButton(item: item) }
+            .fontWeight(.semibold).disabled(isEmpty)
+        Button { start(true) } label: { label(say("Shuffle"), "shuffle") }
+            .buttonStyle(QuietButton()).fontWeight(.semibold).help("Play in random order").disabled(isEmpty)
+        if let item, !isEmpty { DownloadButton(item: item) }
         if let item {
             Menu { ItemMenu(item: item) } label: { Image(systemName: "ellipsis") }
                 .menuButton()
@@ -214,7 +221,7 @@ struct AlbumPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     if find.isEmpty || sizeClass != .compact {
-                        Header(item: album, title: album?.title ?? "Album",
+                        Header(item: album, title: album?.title ?? say("Album"),
                                subtitle: album.map { a in (a.artistName, { Navigator.shared.openArtist(of: a) }) }, detail: detail,
                                facts: facts(album, tracks), badge: formats(tracks), key: id, play: { shuffled in
                             // Pressed before the songs are here.
@@ -226,7 +233,7 @@ struct AlbumPage: View {
                     TrackList(tracks: tracks.found(by: find, known: [album?.title, album?.artistName]), all: tracks, style: .album, context: id, title: album?.title).modifier(AfterCover())
                     if !tracks.isEmpty, let summary = album?.summary {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("About").font(.system(size: 19, weight: .bold))
+                            Text("About").font(.scaled(size: 19, weight: .bold))
                             Teaser(title: album?.title ?? "", text: summary, picture: album?.thumb)
                         }
                     }
@@ -237,7 +244,7 @@ struct AlbumPage: View {
             .background(alignment: .top) { if known == nil { CoverWash(path: album?.thumb) } }
         }
         .background(alignment: .top) { if let known { CoverWash(path: known) } }
-        .modifier(FindInPage(text: $find, prompt: "Find in Album"))
+        .modifier(FindInPage(text: $find, prompt: say("Find in Album")))
     }
 
     private func facts(_ album: Item?, _ tracks: [Item]) -> [Fact?] {
@@ -259,6 +266,7 @@ struct PlaylistPage: View {
     private var store: LibraryStore { .shared }
     @State private var find = ""
     @AppStorage("sort.playlist") private var order = Sorting(.own)
+    @State private var filter = RatingFilter.all
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
@@ -268,17 +276,25 @@ struct PlaylistPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     if find.isEmpty || sizeClass != .compact {
-                        Header(item: playlist, title: playlist?.title ?? "Playlist", subtitle: nil,
-                               detail: "", facts: [.songs(tracks.isEmpty ? playlist?.count ?? 0 : tracks.count), tracks.isEmpty ? nil : .length(tracks.reduce(0) { $0 + $1.seconds }.spoken)], key: id, play: { shuffled in
+                        Header(item: playlist, title: playlist?.title ?? say("Playlist"), subtitle: nil,
+                               detail: "", facts: [.songs(tracks.isEmpty ? playlist?.count ?? 0 : tracks.count), tracks.isEmpty ? nil : .length(tracks.reduce(0) { $0 + $1.seconds }.spoken)], key: id, isEmpty: tracks.isEmpty && playlist?.count == 0, play: { shuffled in
                             if tracks.isEmpty, let playlist { return Player.shared.play(playlist, shuffled: shuffled) }
                             Player.shared.play(tracks, shuffled: shuffled, context: id, title: playlist?.title)
                         }).transition(.opacity)
                     }
-                    if tracks.found(by: find).isEmpty, !find.isEmpty { NothingFound(text: find) }
-                    if tracks.isEmpty, (playlist?.count ?? 0) == 0 { Text("Drag songs here, or use Add to Playlist.").foregroundStyle(.secondary) }
+                    let kept = filter.among(tracks), found = kept.found(by: find)
+                    if found.isEmpty, !find.isEmpty { NothingFound(text: find) }
+                    if tracks.isEmpty, (playlist?.count ?? 0) == 0 { EmptyPlaylist(playlist: playlist) }
                     VStack(alignment: .leading, spacing: 8) {
-                        if tracks.count > 1 { HStack { Spacer(); SortMenu(sorting: $order, options: SortOrder.options(for: .track)) } }
-                        TrackList(tracks: tracks.found(by: find), all: tracks, style: .mixed, context: id, playlist: playlist).environment(\.sortedBy, order.order)
+                        if !tracks.isEmpty {
+                            // Icons only where the words would be cut off.
+                            ViewThatFits(in: .horizontal) {
+                                tools(playlist, words: true)
+                                tools(playlist, words: false)
+                            }
+                        }
+                        if kept.isEmpty, !tracks.isEmpty { NoneRated() }
+                        TrackList(tracks: found, all: kept, style: .mixed, context: id, playlist: playlist).environment(\.sortedBy, order.order)
                     }
                     .modifier(AfterCover())
                 }
@@ -287,7 +303,31 @@ struct PlaylistPage: View {
             }
         }
         .background(alignment: .top) { CoverWash(path: store.playlists?.first { $0.ratingKey == id }?.thumb) }
-        .modifier(FindInPage(text: $find, prompt: "Find in Playlist"))
+        .modifier(FindInPage(text: $find, prompt: say("Find in Playlist")))
+    }
+
+    private func tools(_ playlist: Item?, words: Bool) -> some View {
+        HStack(spacing: 8) {
+            if let playlist, !playlist.smart, store.canEdit {
+                Group {
+                    Button("Add Songs", systemImage: "plus") { Navigator.shared.playlistSheet = .fill(playlist) }.help("Add Songs")
+                    Button("Edit", systemImage: "pencil") { Navigator.shared.playlistSheet = .edit(playlist) }.help("Change the name, the order and what’s in it")
+                }
+                .buttonStyle(QuietButton(round: !words, small: true))
+                .labelStyle(OneOf(words: words))
+            }
+            Spacer(minLength: 0)
+            // Also with a single song: a button that comes and goes with the songs is one you go looking for.
+            RatingFilterMenu(filter: $filter)
+            SortMenu(sorting: $order, options: SortOrder.options(for: .track))
+        }
+    }
+
+    private struct OneOf: LabelStyle {
+        let words: Bool
+        func makeBody(configuration: Configuration) -> some View {
+            if words { Label(configuration).labelStyle(.titleAndIcon) } else { Label(configuration).labelStyle(.iconOnly) }
+        }
     }
 }
 
@@ -328,15 +368,15 @@ private struct ArtistHero: View {
             }
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(name).font(.system(size: nameSize, weight: .heavy)).tracking(-0.8).lineLimit(2).minimumScaleFactor(0.5).textSelection(.enabled)
+                    Text(name).font(.scaled(size: nameSize, weight: .heavy)).tracking(-0.8).lineLimit(2).minimumScaleFactor(0.5).textSelection(.enabled)
                         .accessibilityAddTraits(.isHeader)
-                    if !detail.isEmpty { Text(detail).font(.system(size: 14, weight: .medium)).foregroundStyle(.primary.opacity(0.75)).lineLimit(1) }
+                    if !detail.isEmpty { Text(detail).font(.scaled(size: 14, weight: .medium)).foregroundStyle(.primary.opacity(0.75)).lineLimit(1) }
                     FactLine(facts: facts, size: 13.5).padding(.top, 2)
                 }
                 HStack(spacing: 12) {
                     if let artist {
-                        Button { Player.shared.play(artist) } label: { PlayLabel(title: "Play", symbol: "play.fill") }.buttonStyle(PrimaryButton())
-                        Button { Player.shared.play(artist, shuffled: true) } label: { PlayLabel(title: "Shuffle", symbol: "shuffle") }.buttonStyle(QuietButton())
+                        Button { Player.shared.play(artist) } label: { PlayLabel(title: say("Play"), symbol: "play.fill") }.buttonStyle(PrimaryButton())
+                        Button { Player.shared.play(artist, shuffled: true) } label: { PlayLabel(title: say("Shuffle"), symbol: "shuffle") }.buttonStyle(QuietButton())
                         Menu { ItemMenu(item: artist) } label: { Image(systemName: "ellipsis") }.menuButton().accessibilityLabel("More")
                     }
                 }
@@ -439,20 +479,20 @@ struct ArtistPage: View {
                     let facts = [Fact.albums(content.albums.count), content.songs.isEmpty ? nil : .songs(content.songs.count), .plays(content.artist)].compactMap { $0 }
                     #if os(macOS)
                     // Windows are wide: across the whole page, people would lose their heads.
-                    Header(item: content.artist, title: content.artist?.title ?? name, subtitle: nil, detail: detail, facts: facts, key: id).padding(.horizontal, pageMargin).padding(.top, pageTop)
+                    Header(item: content.artist, title: content.artist?.title ?? name, subtitle: nil, detail: detail, facts: facts, key: id).padding(.horizontal, pageMargin).padding(.top, pageTopRoom)
                     #else
                     ArtistHero(artist: content.artist, name: content.artist?.title ?? name, cover: content.artist?.thumb ?? content.albums.first?.thumb, detail: detail, facts: facts)
                     #endif
                     if showsTopSongs, !content.top.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
-                                Text("Top Songs").font(.system(size: 19, weight: .bold))
+                                Text("Top Songs").font(.scaled(size: 19, weight: .bold))
                                 Spacer()
                                 if content.top.count > 5 {
                                     Button(allSongs ? "Show Less" : "Show More") { withAnimation(.smooth(duration: 0.5)) { allSongs.toggle() } }.buttonStyle(QuietButton(small: true))
                                 }
                             }
-                            TrackList(tracks: allSongs ? content.top : Array(content.top.prefix(5)), style: .mixed, title: "Top Songs by \(content.artist?.title ?? name)")
+                            TrackList(tracks: allSongs ? content.top : Array(content.top.prefix(5)), style: .mixed, title: say("Top Songs by \(content.artist?.title ?? name)"))
                         }
                         .padding(.horizontal, pageMargin)
                         .transition(.opacity)
@@ -461,8 +501,8 @@ struct ArtistPage: View {
                     if !content.isEarly || !showsTopSongs {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack {
-                            SectionLink("Albums") {
-                                Navigator.shared.open(.covers(title: "Albums by \(content.artist?.title ?? name)", items: content.albums, sort: order.order))
+                            SectionLink(say("Albums")) {
+                                Navigator.shared.open(.covers(title: say("Albums by \(content.artist?.title ?? name)"), items: content.albums, sort: order.order))
                             }
                             Spacer()
                             ArrangeControls(order: $order, options: [.year, .title, .plays, .played, .added, .rating, .quality, .random])
@@ -474,7 +514,7 @@ struct ArtistPage: View {
                     }
                     if !content.appearances.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("Appears On").font(.system(size: 19, weight: .bold))
+                            Text("Appears On").font(.scaled(size: 19, weight: .bold))
                             TrackList(tracks: content.appearances, style: .mixed, title: name)
                         }
                         .padding(.horizontal, pageMargin)
@@ -482,7 +522,7 @@ struct ArtistPage: View {
                     // Not before what stands above it.
                     if !content.isEarly, let summary = content.artist?.summary {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("About").font(.system(size: 19, weight: .bold))
+                            Text("About").font(.scaled(size: 19, weight: .bold))
                             Teaser(title: content.artist?.title ?? name, text: summary, picture: content.artist?.thumb, isRound: true)
                         }
                         .padding(.horizontal, pageMargin)
@@ -510,7 +550,7 @@ struct ArtistPage: View {
         .toolbar { ToolbarItem(placement: .principal) { Text(name).font(.headline).lineLimit(1).opacity(scrolled ? 1 : 0).offset(y: scrolled ? 0 : 8) } }
         #endif
         .background(alignment: .top) { if let known { CoverWash(path: known, strength: 1.5) } }
-        .modifier(FindInPage(text: $find, prompt: "Find in Artist"))
+        .modifier(FindInPage(text: $find, prompt: say("Find in Artist")))
         #if os(iOS)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { topInset = $0 }
         #endif
@@ -525,13 +565,13 @@ struct ArtistPage: View {
             if albums.isEmpty, songs.isEmpty { NothingFound(text: find) }
             if !albums.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Albums").font(.system(size: 19, weight: .bold))
+                    Text("Albums").font(.scaled(size: 19, weight: .bold))
                     Covers(items: order.sort(albums)) { $0.year.map(String.init) ?? "" }
                 }
             }
             if !songs.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Songs").font(.system(size: 19, weight: .bold))
+                    Text("Songs").font(.scaled(size: 19, weight: .bold))
                     TrackList(tracks: songs, style: .mixed, title: content.artist?.title ?? name)
                 }
             }
@@ -550,17 +590,28 @@ struct TagsBrowser: View {
     @State private var seen: Set<Bool> = [false]
     @State private var topCalls: [Bool: Int] = [:]
 
+    private var hasTabs: Bool { client.tagKinds.contains(.artistGenres) }
+    #if os(iOS)
+    /// The switch and the room below it.
+    private let barHeight: CGFloat = 38 + 8
+    #endif
+
     private func of(_ artists: Bool) -> TagKind { !artists ? kind : kind == .albumGenres ? .artistGenres : kind == .albumMoods ? .artistMoods : .artistStyles }
 
     var body: some View {
-        let tabs = SwitchTabs(options: [(false, "Albums"), (true, "Artists")], selection: artists) { new in
+        let tabs = SwitchTabs(options: [(false, say("Albums")), (true, say("Artists"))], selection: artists) { new in
             if new == artists { topCalls[new, default: 0] += 1 } else { seen.insert(new); artists = new }
         }
-        let title = kind == .albumGenres ? "Genres" : kind == .albumMoods ? "Moods" : "Styles"
+        let title = kind == .albumGenres ? say("Genres") : kind == .albumMoods ? say("Moods") : say("Styles")
         ZStack {
             ForEach([false, true].filter(seen.contains), id: \.self) { side in
                 let shown = side == artists, kind = of(side)
                 Loading(id: kind) { try await client.tags(kind, library: library) } content: { TagsPage(kind: kind, tags: $0, client: client, library: library, topCalls: topCalls[side] ?? 0) }
+                    #if os(iOS)
+                    // Each page frosts its own top: one shared bar blurs only one of the two lists, and after quick switches often the hidden one.
+                    .safeAreaBar(edge: .top, spacing: 0) { if hasTabs { Color.white.opacity(0.001).frame(height: barHeight) } }
+                    .scrollEdgeEffectStyle(.hard, for: .top)
+                    #endif
                     .opacity(shown ? 1 : 0)
                     // One leaves, with everything blurred at its top, then the other arrives.
                     .animation(shown ? .easeOut(duration: 0.26).delay(0.12) : .easeIn(duration: 0.15), value: shown)
@@ -569,21 +620,26 @@ struct TagsBrowser: View {
                     .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.26).delay(0.12)), removal: .identity))
             }
         }
+            #if os(macOS)
             // The tiles scroll under it and dissolve on the way.
             .safeAreaBar(edge: .top, spacing: 0) {
-                #if os(macOS)
                 HStack {
-                    PageTitle(title)
+                    PageHeading(title)
                     Spacer()
-                    if client.tagKinds.contains(.artistGenres) { tabs.frame(width: 190) }
+                    if hasTabs { tabs.frame(width: 190) }
                 }
-                .padding(.horizontal, pageMargin).padding(.top, pageTop).padding(.bottom, 6)
-                #else
-                if client.tagKinds.contains(.artistGenres) { tabs.padding(.horizontal, pageMargin).padding(.bottom, 8) }
-                #endif
+                .padding(.horizontal, pageMargin).padding(.top, pageTopRoom).padding(.bottom, 6)
             }
             .scrollEdgeEffectStyle(.soft, for: .top)
-            #if os(iOS)
+            #else
+            // Over the frosted strip each page keeps for it (hard: a soft edge leaves the tiles too clear behind it).
+            .overlay(alignment: .top) { if hasTabs { tabs.padding(.horizontal, pageMargin).frame(height: barHeight, alignment: .top) } }
+            // For pictures of it: switches back and forth quickly, as an impatient finger does.
+            .task {
+                guard AppInfo.isDemo, AppInfo.env["VIEBTUNE_SHOW"]?.contains("tagflip") == true else { return }
+                try? await Task.sleep(for: .seconds(7))
+                for new in [true, false, true, false] { seen.insert(new); artists = new; try? await Task.sleep(for: .milliseconds(140)) }
+            }
             .navigationTitle(title).toolbarTitleDisplayMode(.inline)
             #endif
     }
@@ -614,7 +670,7 @@ struct SwitchTabs<Value: Hashable>: View {
             ForEach(options, id: \.value) { option in
                 let on = option.value == selection
                 Button { Haptics.tap(); choose(option.value) } label: {
-                    Text(option.title).font(.system(size: font, weight: on ? .semibold : .medium)).foregroundStyle(on ? .primary : .secondary)
+                    Text(option.title).font(.scaled(size: font, weight: on ? .semibold : .medium)).foregroundStyle(on ? .primary : .secondary)
                         .frame(maxWidth: .infinity).frame(height: height - 6).contentShape(Rectangle())
                         .background { if on { Capsule().fill(.primary.opacity(0.14)).matchedGeometryEffect(id: "chosen", in: space) } }
                 }
@@ -699,7 +755,7 @@ extension View {
 struct BareButton: ButtonStyle {
     static let side: CGFloat = 34
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.labelStyle(.iconOnly).font(.system(size: 19, weight: .medium)).foregroundStyle(.primary)
+        configuration.label.labelStyle(.iconOnly).font(.scaled(size: 19, weight: .medium)).foregroundStyle(.primary)
             .frame(width: Self.side, height: Self.side).contentShape(Rectangle().inset(by: -5))
             .opacity(configuration.isPressed ? 0.4 : 0.85)
     }
@@ -715,16 +771,46 @@ struct QuietButton: ButtonStyle {
     #else
     private var height: CGFloat { small ? 34 : 46 }
     #endif
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .lineLimit(1)
-            .foregroundStyle(.primary)
+            .foregroundStyle(.primary.opacity(isEnabled ? 1 : 0.35))
             .padding(.horizontal, round ? 0 : 14)
             .frame(width: round ? height : nil, height: height)
             .contentShape(Capsule())
             .glassEffect(.regular.interactive(), in: .capsule)
             .offset(x: -shift)
+    }
+}
+
+/// Plain and quiet, no glass: for things at the end of a page.
+struct SoftButton: ButtonStyle {
+    var small = false
+    /// Only an icon, in a circle.
+    var round = false
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+    #if os(macOS)
+    private var height: CGFloat { small ? 24 : 30 }
+    private var size: CGFloat { small ? 11.5 : 12.5 }
+    #else
+    private var height: CGFloat { small ? 30 : 40 }
+    private var size: CGFloat { small ? 13 : 15 }
+    #endif
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.scaled(size: size, weight: .medium))
+            // In full colour: grey text reads as switched off. The soft fill already keeps it quiet.
+            .foregroundStyle(isEnabled ? Color.primary : Color.secondary.opacity(0.6))
+            .lineLimit(1)
+            .padding(.horizontal, round ? 0 : height * 0.55)
+            .frame(width: round ? height : nil, height: height)
+            .background(Capsule().fill(.primary.opacity(configuration.isPressed ? 0.14 : hovering ? 0.1 : 0.06)))
+            .contentShape(Capsule())
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.15), value: hovering)
     }
 }
 
@@ -735,6 +821,7 @@ struct PrimaryButton: ButtonStyle {
     #else
     private let height: CGFloat = 46
     #endif
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -743,7 +830,7 @@ struct PrimaryButton: ButtonStyle {
             .frame(height: height)
             .background(.primary, in: .capsule)
             .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.7 : 1)
+            .opacity(!isEnabled ? 0.35 : configuration.isPressed ? 0.7 : 1)
     }
 }
 
@@ -755,14 +842,21 @@ struct SearchPage: View {
     private var songs: SongIndex { .shared }
     private struct Group: Identifiable { let title: String, items: [Item], score: Float; var id: String { title } }
     @State private var results: [Group]?
+    /// The server didn't answer. Nothing found then doesn't mean that there's nothing.
+    @State private var failed: String?
+    @State private var tries = 0
+    /// Music that isn't here can be asked for.
+    private var asksLidarr: Bool { Lidarr.shared.isOn && !store.isOffline }
 
     var body: some View {
         ZStack {
             if let results {
-                if results.isEmpty { ContentUnavailableView.search(text: text) } else { list(results) }
+                if results.isEmpty, let failed {
+                    ContentUnavailableView { Label("Search Didn’t Work", systemImage: "wifi.exclamationmark") } description: { Text(failed) } actions: { Button("Try Again") { self.results = nil; tries += 1 }.buttonStyle(QuietButton()) }
+                } else if results.isEmpty, !asksLidarr { ContentUnavailableView.search(text: text) } else { list(results) }
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
-        .task(id: "\(songs.revision)|\(store.isOffline)|\(text)") { await look() }
+        .task(id: "\(songs.revision)|\(store.isOffline)|\(tries)|\(text)") { await look() }
     }
 
     private func look() async {
@@ -777,7 +871,8 @@ struct SearchPage: View {
         // The server may know about something newer, or where the songs aren't known yet, everything.
         try? await Task.sleep(for: .milliseconds(index == nil ? 160 : 420))
         guard !Task.isCancelled else { return }
-        var found = (try? await client.search(text, library: library.id)) ?? []
+        var found: [Item] = []
+        do { found = try await client.search(text, library: library.id); failed = nil } catch is CancellationError { return } catch { guard !Task.isCancelled else { return }; failed = error.localizedDescription }
         if index == nil, !found.contains(where: { $0.kind == .track }), let closest = here.first?.item.title, closest.localizedCaseInsensitiveCompare(text) != .orderedSame {
             found += (try? await client.search(closest, library: library.id)) ?? []
         }
@@ -791,7 +886,7 @@ struct SearchPage: View {
 
     private static func ranked(_ found: [(item: Item, score: Float)]) -> [Group] {
         let best = found.map(\.score).max() ?? 0
-        let names: [(Item.Kind, String, Int)] = [(.artist, "Artists", 24), (.album, "Albums", 24), (.track, "Songs", 60), (.playlist, "Playlists", 24), (.collection, "Collections", 24)]
+        let names: [(Item.Kind, String, Int)] = [(.artist, say("Artists"), 24), (.album, say("Albums"), 24), (.track, say("Songs"), 60), (.playlist, say("Playlists"), 24), (.collection, say("Collections"), 24)]
         return names.compactMap { kind, title, limit in
             var seen = Set<String>()
             let fit = found.filter { $0.item.kind == kind && $0.score > best * 0.5 && seen.insert($0.item.ratingKey).inserted }.sorted { $0.score > $1.score }
@@ -804,17 +899,21 @@ struct SearchPage: View {
     private func list(_ results: [Group]) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                ForEach(results) { group in
+                // Before the songs, which can be a long list, unless songs are what fits best.
+                let lidarrAt = asksLidarr ? (results.dropFirst().firstIndex { $0.items[0].kind == .track } ?? results.count) : nil
+                ForEach(Array(results.enumerated()), id: \.element.id) { index, group in
+                    if index == lidarrAt { RequestShelf(text: text) }
                     if group.items[0].kind == .track {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text(group.title).font(.system(size: 19, weight: .bold))
-                            TrackList(tracks: group.items, style: .mixed, title: "Search")
+                            Text(group.title).font(.scaled(size: 19, weight: .bold))
+                            TrackList(tracks: group.items, style: .mixed, title: say("Search"))
                         }
                         .padding(.horizontal, pageMargin)
                     } else { Shelf(title: group.title, items: group.items) }
                 }
+                if lidarrAt == results.count { RequestShelf(text: text, alone: results.isEmpty) }
             }
-            .padding(.top, pageTop)
+            .padding(.top, pageTopRoom)
             .padding(.bottom, 28).holdsPlace()
         }
         #if os(iOS)

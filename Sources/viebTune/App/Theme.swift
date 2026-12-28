@@ -3,7 +3,7 @@ import SwiftUI
 enum Look: String, CaseIterable, Identifiable {
     case system, dark, light
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    var title: String { switch self { case .system: say("System"); case .dark: say("Dark"); case .light: say("Light") } }
     var scheme: ColorScheme? {
         switch self {
         case .system: nil
@@ -17,6 +17,18 @@ enum Look: String, CaseIterable, Identifiable {
 enum Accent: String, CaseIterable, Identifiable {
     case neutral, red, orange, yellow, green, blue, purple, pink
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .neutral: say("Neutral")
+        case .red: say("Red")
+        case .orange: say("Orange")
+        case .yellow: say("Yellow")
+        case .green: say("Green")
+        case .blue: say("Blue")
+        case .purple: say("Purple")
+        case .pink: say("Pink")
+        }
+    }
     var color: Color {
         switch self {
         case .neutral: .primary
@@ -35,6 +47,10 @@ enum SidePanel: String { case none, queue, lyrics }
 
 enum Route: Hashable {
     case home, history, downloaded, artists, albums, playlists, artistCollections, albumCollections
+    /// What you gave stars or a heart.
+    case rated
+    /// What was asked for from Lidarr.
+    case requests
     case folder(id: String?, title: String)
     case tags(TagKind)
     case tag(TagKind, Tag)
@@ -77,6 +93,8 @@ final class Navigator {
     /// Counts up when the search field should get the keyboard.
     var searchCalls = 0
     var showsSettings = false
+    /// The search field has the keyboard or holds something: the gear makes room.
+    var isSearching = false
     /// Tapping the tab you're on goes back to its first page, and from there into the search field.
     func tap(_ new: Place) {
         guard new == place else { place = new; return }
@@ -86,6 +104,39 @@ final class Navigator {
     /// The cover each open page came from.
     @ObservationIgnored var zooms: [Route: UUID] = [:]
     var path: [Route] { get { paths[place] ?? [] } set { paths[place] = newValue } }
+    /// Told before the system noticed that a page left, and how many were left then.
+    @ObservationIgnored private var early: (place: Place, depth: Int)?
+    func wentBack(in place: Place) { early = (place, paths[place]?.count ?? 0) }
+    /// The page on top is certainly going and still flies back into its cover. What lies below can be used already.
+    /// It stays in the path until it has arrived: taken out, the system would drop it on the spot.
+    private(set) var leaving: (place: Place, route: Route)?
+    /// Nothing is open here any more, even if the last page is still on its way out.
+    var isDown: Bool { path.isEmpty || (path.count == 1 && leaving?.place == place && leaving?.route == path.last) }
+    func leaves(_ route: Route, in place: Place) {
+        leaving = (place, route)
+        Task { try? await Task.sleep(for: .seconds(0.7)); hasLeft(route, in: place) }
+    }
+    func hasLeft(_ route: Route, in place: Place) {
+        guard let gone = leaving, gone.place == place, gone.route == route else { return }
+        leaving = nil
+        if paths[place]?.last == route { paths[place]?.removeLast(); wentBack(in: place) }
+    }
+    /// A page further in is on the screen, or still flies away. Until it's gone, the bell and the gear lie behind it.
+    var showsPage = false
+    /// Where the bell and the gear begin, from the top of the screen.
+    var buttonsTop: CGFloat = 0
+    /// The system takes back or adds pages itself. What it says late about a page long gone mustn't close the one opened since.
+    func system(sets new: [Route], in place: Place) {
+        let now = paths[place] ?? []
+        if let early, early.place == place, now.count > early.depth, new == Array(now.prefix(early.depth)) { self.early = nil; return }
+        if new.count > now.count { Haptics.tap() }
+        // Opened while the last page still flies away: it takes that one's place.
+        if let gone = leaving, gone.place == place, new.count > now.count, now.last == gone.route { leaving = nil; paths[place] = now.dropLast() + new.dropFirst(now.count); return }
+        if new.last != leaving?.route { leaving = nil }
+        paths[place] = new
+    }
+    /// The page has really left. The system says so about now.
+    func settle() { let seen = early?.depth; Task { try? await Task.sleep(for: .seconds(0.2)); if early?.depth == seen { early = nil } } }
     #endif
     /// The page the path starts from.
     var sectionRoute: Route? {
@@ -115,11 +166,14 @@ final class Navigator {
     var columns = NavigationSplitViewVisibility.all
     /// Text prompts (new playlist, rename).
     var prompt: Prompt?
+    /// The playlist editor, or what puts songs into one.
+    var playlistSheet: PlaylistSheet?
     /// The Jellyfin sign-in sheet.
     var addsJellyfin = false
 
     enum Prompt: Identifiable {
-        case newPlaylist([Item]), newCollection(Item), rename(Item), delete(Item)
+        /// With these songs in it, on one of the servers if that was chosen.
+        case newPlaylist([Item], on: String? = nil), newCollection(Item), rename(Item), delete(Item)
         /// Anything else that can't be taken back.
         case ask(Question)
         var id: String {
@@ -135,7 +189,16 @@ final class Navigator {
 
     func open(_ route: Route) {
         if stage { showStage(false) }
-        if path.last != route { path.append(route) }
+        #if os(iOS)
+        if let gone = leaving, gone.place == place {
+            // First it has to be gone: the same page can't come and go at once.
+            Haptics.tap()
+            hasLeft(gone.route, in: place)
+            Task { try? await Task.sleep(for: .milliseconds(30)); if path.last != route { path.append(route) } }
+            return
+        }
+        #endif
+        if path.last != route { Haptics.tap(); path.append(route) }
     }
     #if os(macOS)
     /// From the sidebar. What's open on top of the section you're already in closes, all at once.
@@ -154,10 +217,28 @@ final class Navigator {
         #endif
         path.removeLast()
     }
+    /// A page that's gone: nobody stays on it.
+    func leave(_ route: Route) {
+        #if os(macOS)
+        if section == route { section = .home }
+        path.removeAll { $0 == route }
+        #else
+        for place in paths.keys { paths[place]?.removeAll { $0 == route } }
+        #endif
+    }
     func open(_ item: Item) { if let route = Route(item) { open(route) } }
+    /// The Requests page: in the sidebar on the Mac, under Library on iPhone.
+    func openRequests() {
+        #if os(macOS)
+        choose(.requests)
+        #else
+        place = .library; paths[.library] = [.requests]
+        #endif
+    }
     /// For names without a page of their own.
     func find(_ name: String) {
         #if os(iOS)
+        Haptics.tap()
         place = .search
         #endif
         search = name
@@ -175,7 +256,17 @@ final class Navigator {
     /// How the side panels and the stage come and go.
     static let panelMotion = Animation.spring(response: 0.55, dampingFraction: 0.86)
     /// The queue can stay open beside the big lyrics.
+    #if os(macOS)
     func showStage(_ on: Bool) { animate { stage = on; if on, panel == .lyrics { panel = .none } } }
+    #else
+    func showStage(_ on: Bool) { setStage(on, speed: 0) }
+    /// The speed is that of a finger that lets go, downwards.
+    func setStage(_ on: Bool, speed: CGFloat) {
+        if on, !stage, panel == .lyrics { panel = .none }
+        stage = on
+        PlayerCard.shared.set(on, speed: speed)
+    }
+    #endif
     #if os(iOS)
     /// Where the player above the tabs begins, on the screen.
     var dockTop: CGFloat?

@@ -25,7 +25,8 @@ import AppKit
     /// Nothing means: swallow it for now, it comes along with the next one.
     private enum Answer { case pass(NSEvent), wait }
     private func look(at event: NSEvent) -> NSEvent? {
-        switch answer(to: event) { case .pass(let event): event; case .wait: NSEvent?.none }
+        // Decided which way first: then a swipe to the right may be one back.
+        switch answer(to: event) { case .pass(let event): SwipeBack.shared.take(event) ? nil : event; case .wait: NSEvent?.none }
     }
 
     private func answer(to event: NSEvent) -> Answer {

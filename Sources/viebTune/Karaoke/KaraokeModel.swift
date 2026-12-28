@@ -27,7 +27,10 @@ final class KaraokeModel: NSObject {
     nonisolated static let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("\(AppInfo.folder)/Models/Vocals.aimodel", isDirectory: true)
     private nonisolated static let source = "https://huggingface.co/mlboydaisuke/MelBandRoformer-Vocal-CoreAI/resolve/06f257a0d1d2ee4938595f872a23e9fc4c3fc97d/mbr_full_fp16.aimodel/"
-    private nonisolated static let digest = "bee41aeed2beefaa413bc1531f7dd3aa787655f8053364617fbce76a378e487f"
+    private nonisolated static let fineParts = [
+        ("main.hash", "19e99a1edadeb02958faa9c0278f33fdd3bcb6b5434d9d6db6ab4fa9310880a5"),
+        ("metadata.json", "a35924c8333f41c01167b5427176f6dcc3f787719feb7da134b99358578e763e"),
+        ("main.mlirb", "bee41aeed2beefaa413bc1531f7dd3aa787655f8053364617fbce76a378e487f")]
 
     private var work: Task<Void, Never>?
 
@@ -65,14 +68,14 @@ final class KaraokeModel: NSObject {
         }
     }
 
-    private static func told(_ error: Error) -> State { Task.isCancelled ? .missing : .failed("The download didn’t work. \(error.localizedDescription)") }
+    private static func told(_ error: Error) -> State { Task.isCancelled ? .missing : .failed(say("The download didn’t work. \(error.localizedDescription)")) }
 
-    private func fetch(_ address: String, to place: URL, size: Int64, digest: String?, _ report: @escaping @MainActor (Double) -> Void) async throws {
+    private func fetch(_ address: String, to place: URL, size: Int64, digest: String, _ report: @escaping @MainActor (Double) -> Void) async throws {
         try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
         let (file, response) = try await URLSession.shared.download(from: URL(string: address)!, delegate: Progress(size) { share in Task { @MainActor in report(share) } })
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         try FileManager.default.moveItem(at: file, to: place)
-        if let digest { guard try await Self.hash(place) == digest else { throw URLError(.cannotDecodeContentData) } }
+        guard try await Self.hash(place) == digest else { throw URLError(.cannotDecodeContentData) }
         try Task.checkCancellation()
     }
 
@@ -100,9 +103,9 @@ final class KaraokeModel: NSObject {
     private func getFine() async throws {
         let parts = Self.file.deletingLastPathComponent().appendingPathComponent("download-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: parts) }
-        for name in ["main.hash", "metadata.json", "main.mlirb"] {
+        for (name, digest) in Self.fineParts {
             let big = name == "main.mlirb"
-            try await fetch(Self.source + name, to: parts.appendingPathComponent(name), size: Self.fineSize, digest: big ? Self.digest : nil) { share in
+            try await fetch(Self.source + name, to: parts.appendingPathComponent(name), size: Self.fineSize, digest: digest) { share in
                 if big, case .downloading = self.fine { self.fine = .downloading(share) }
             }
         }

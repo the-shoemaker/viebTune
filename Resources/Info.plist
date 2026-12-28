@@ -3,9 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key><string>viebTune</string>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleLocalizations</key><array><string>en</string><string>de</string></array>
 	<key>CFBundleName</key><string>viebTune</string>
 	<key>CFBundleExecutable</key><string>viebTune</string>
-	<key>CFBundleIdentifier</key><string>app.viebomatics.viebOmatics</string>
+	<key>CFBundleIdentifier</key><string>ch.nsbmedia.viebtune</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleIconName</key><string>AppIcon</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
@@ -15,13 +17,17 @@
 	<key>LSMinimumSystemVersion</key><string>26.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
-	<key>NSHumanReadableCopyright</key><string>Based on Chromatix. Lyrics from LRCLIB and NetEase.</string>
-	<!-- Plex servers on the local network often only speak plain HTTP. -->
+	<key>NSHumanReadableCopyright</key><string>Copyright © 2026 the-shoemaker. MIT License.</string>
+	<!-- People type in their own servers, and many of those only speak plain HTTP. With NSAllowsLocalNetworking beside it, this would count for nothing. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key><true/>
-		<key>NSAllowsLocalNetworking</key><true/>
 	</dict>
-	<key>NSLocalNetworkUsageDescription</key><string>viebTune plays music from the Plex server on your network.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>viebTune plays music from the server on your network.</string>
+	<!-- Updates, with Sparkle. The welcome asks whether to look for them, so it's off until then. Never change the key, the address or the bundle ID: copies out there would get no more updates. -->
+	<key>SUFeedURL</key><string>https://github.com/the-shoemaker/viebTune/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key><string>Qafj4GAscnlsZZk5hpDnlGZjnUwv+y7dEro+8odM9iw=</string>
+	<key>SUEnableAutomaticChecks</key><false/>
+	<key>SUScheduledCheckInterval</key><integer>86400</integer>
 </dict>
 </plist>

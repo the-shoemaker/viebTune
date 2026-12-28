@@ -1,225 +1,61 @@
 import SwiftUI
 
-/// The parts of the settings: a sidebar on the Mac, a list that leads to pages on iPhone.
-enum SettingsPart: String, CaseIterable, Identifiable {
-    case library, playback, equalizer, quality, downloads, appearance, pages, sidebar, lyrics, karaoke, about
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .library: "Servers"
-        case .playback: "Playback"
-        case .quality: "Quality"
-        case .equalizer: "Equalizer"
-        case .downloads: "Downloads"
-        case .appearance: "Appearance"
-        case .pages: "Pages"
-        case .sidebar: "Sidebar"
-        case .lyrics: "Lyrics"
-        case .karaoke: "Karaoke"
-        case .about: "About"
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .library: "server.rack"
-        case .playback: "play.circle"
-        case .quality: "waveform"
-        case .equalizer: "slider.vertical.3"
-        case .downloads: "arrow.down.circle"
-        case .appearance: "paintpalette"
-        case .pages: "square.grid.2x2"
-        case .sidebar: "sidebar.left"
-        case .lyrics: "quote.bubble"
-        case .karaoke: "music.microphone"
-        case .about: "info.circle"
-        }
-    }
-    #if os(macOS)
-    static let groups: [[SettingsPart]] = [[.library], [.playback, .equalizer, .quality, .downloads], [.appearance, .pages, .sidebar], [.lyrics, .karaoke], [.about]]
-    #else
-    static let groups: [[SettingsPart]] = [[.library], [.playback, .equalizer, .quality, .downloads], [.appearance, .pages], [.lyrics, .karaoke], [.about]]
-    #endif
-}
-
-struct SettingsPage: View {
-    let part: SettingsPart
-    var leave: (@escaping @MainActor () -> Void) -> Void = { $0() }
-
-    var body: some View {
-        if part == .about {
-            AboutPage().navigationTitle(part.title)
-                #if os(macOS)
-                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-                #endif
-                #if os(iOS)
-                .toolbarTitleDisplayMode(.inline)
-                #endif
-        } else { form }
-    }
-
-    private var form: some View {
-        Form {
-            switch part {
-            case .library: SourcesSettings(leave: leave)
-            case .playback: PlaybackSettings()
-            case .quality: QualitySettings()
-            case .equalizer: EqualizerSettings()
-            case .downloads: DownloadSettings()
-            case .appearance: AppearanceSettings()
-            case .pages: PagesSettings()
-            case .sidebar:
-                #if os(macOS)
-                SidebarSettings()
-                #endif
-            case .lyrics: LyricsSettingsSections()
-            case .karaoke: KaraokeSettings()
-            case .about: EmptyView()
-            }
-        }
-        #if os(macOS)
-        .safeAreaInset(edge: .top, spacing: 0) { Text(part.title).font(.system(size: 20, weight: .bold)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 26).padding(.bottom, 2)
-            .background {
-                // Rows fade away under the heading instead of running through it.
-                let base = Color(nsColor: .windowBackgroundColor)
-                LinearGradient(stops: [.init(color: base, location: 0), .init(color: base, location: 0.7), .init(color: base.opacity(0.5), location: 0.86), .init(color: base.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
-                    .padding(.bottom, -20).ignoresSafeArea(edges: .top)
-                    .allowsHitTesting(false)
-            }
-        }
-        #endif
-        .formStyle(.grouped)
-        .modifier(SettingsMotion())
-        .navigationTitle(part.title)
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.inline)
-        #endif
-    }
-}
-
-/// Whatever a choice adds, removes or shortens, the rest glides to its new place.
-private struct SettingsMotion: ViewModifier {
-    @AppStorage("transition") private var transition = Transition.off
-    @AppStorage("autoplayAfterAlbum") private var afterAlbum = Autoplay.AfterAlbum.next
-    @AppStorage("streamQuality") private var quality = Quality.automatic
-    @AppStorage("downloadQuality") private var downloads = Quality.original
-    @AppStorage("coverWidth") private var size = CoverSize.standard
-    @AppStorage("karaokeAhead") private var karaokeAhead = 1
-    @AppStorage("karaokeAlways") private var karaokeAlways = false
-
-    func body(content: Content) -> some View {
-        content.animation(.smooth(duration: 0.32), value: "\(transition) \(afterAlbum) \(quality) \(downloads) \(Player.shared.autoplay) \(LibraryStore.shared.offlineMode) \(KaraokeModel.shared.state) \(karaokeAhead) \(karaokeAlways)")
-    }
-}
-
-#if os(macOS)
-struct SettingsView: View {
-    @AppStorage("settingsPart") private var part = SettingsPart.library
-    @AppStorage("look") private var look = Look.system
-    @AppStorage("accent") private var accent = Accent.neutral
-
-    var body: some View {
-        NavigationSplitView(columnVisibility: .constant(.all)) {
-            // Drawn here: the system's list paints itself anew whenever the window comes to the front, and the chosen row blue.
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    ForEach(SettingsPart.groups, id: \.self) { group in
-                        VStack(spacing: 2) {
-                            ForEach(group) { one in
-                                Button { part = one } label: { SideLabel(one.title, one.symbol).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).padding(.horizontal, 10).contentShape(Rectangle()) }
-                                    .buttonStyle(.plain)
-                                    .background(.primary.opacity(part == one ? 0.1 : 0), in: .rect(cornerRadius: 9, style: .continuous))
-                                    .accessibilityAddTraits(part == one ? .isSelected : [])
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 12).padding(.top, 6)
-            }
-            .navigationSplitViewColumnWidth(230)
-            .toolbar(removing: .sidebarToggle)
-        } detail: {
-            NavigationStack { SettingsPage(part: part) }.id(part)
-                // The system keeps its own title grey here, as if another window were in front.
-                .toolbar(removing: .title)
-        }
-        .background(CanMinimize())
-        .frame(width: 810, height: 580)
-        // Its own window, so it has to be told. Otherwise everything turns blue once it's in front.
-        .tint(accent.color)
-        .preferredColorScheme(look.scheme)
-    }
-}
-
-/// Settings windows come with two dead buttons in the corner.
-private struct CanMinimize: NSViewRepresentable {
-    final class Finder: NSView { override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); window?.styleMask.insert(.miniaturizable) } }
-    func makeNSView(context: Context) -> Finder { Finder() }
-    func updateNSView(_ view: Finder, context: Context) { view.window?.styleMask.insert(.miniaturizable) }
-}
-#else
-struct SettingsList: View {
-    let leave: (@escaping @MainActor () -> Void) -> Void
-    var body: some View {
-        List {
-            ForEach(SettingsPart.groups, id: \.self) { group in
-                Section {
-                    ForEach(group) { part in
-                        NavigationLink { SettingsPage(part: part, leave: leave) } label: {
-                            LabeledContent { if part == .downloads { Text(Downloads.shared.totalSize.formatted(.byteCount(style: .file))) } } label: { Label(part.title, systemImage: part.symbol) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-#endif
+// The pages of the settings that don't belong to a bigger part of the app. The others are with theirs: downloads, equalizer, karaoke, requests, sidebar.
 
 /// Which libraries on which servers make up your music.
-struct SourcesSettings: View {
+struct ServersPage: View {
     private var store: LibraryStore { .shared }
     private var nav: Navigator { .shared }
-    /// Closes the sheet first on iPhone.
-    var leave: (@escaping @MainActor () -> Void) -> Void = { $0() }
     @State private var leaving: MusicServer?
+    @State private var leavesPlex = false
+    private static let leavingMeans = Text("The queue is cleared, and downloads from there are removed from this \(Platform.device). Your music stays on the server.")
 
     var body: some View {
-        PlexUsers()
-        ForEach(store.servers) { server in
-            Section {
-                if let libraries = store.libraries[server.id] {
-                    ForEach(libraries) { library in
-                        Switch(library.title, isOn: Binding(get: { store.isOn(library, on: server) }, set: { store.set(library, on: server, to: $0) }))
-                    }
-                    if libraries.isEmpty { Text("No music here.").foregroundStyle(.secondary) }
-                } else if store.checking.contains(server.id) {
-                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Looking for its libraries…").foregroundStyle(.secondary) }
-                } else {
-                    Text("Can’t be reached right now.").foregroundStyle(.secondary)
-                }
-                if server.kind == .jellyfin { Button("Sign Out…", role: .destructive) { leaving = server } }
-            } header: {
-                HStack {
-                    Text(server.name)
-                    Text(server.kind == .plex ? "Plex" : "Jellyfin").foregroundStyle(.tertiary)
-                    if store.unreachable.contains(server.id) { Image(systemName: "exclamationmark.triangle").help("Can’t be reached") }
-                }
+        PartPage("Servers") {
+            PlexUsers()
+            ForEach(store.servers) { server in
+                PartCard(server.name + (server.kind == .plex ? " (Plex)" : " (Jellyfin)")) { rows(server) }
             }
-        }
-        Section {
-            if !store.hasPlex { Button("Sign In with Plex…") { leave { store.beginSignIn() } } }
-            Button("Add Jellyfin Server…") { leave { nav.addsJellyfin = true } }
-            if store.hasPlex { Button("Sign Out of Plex…", role: .destructive) { leaving = store.servers.first { $0.kind == .plex } } }
-            Button("Reload Library") { Haptics.drop(); store.reload() }
-        } footer: {
-            Text("Everything switched on becomes one library. Duplicates show once, in the best quality.")
+            PartCard(note: "Everything switched on becomes one library. Duplicates show once, in the best quality.") {
+                if !store.hasPlex { PartLink("Sign In with Plex…") { AppSettings.leave { store.beginSignIn() } }.spot("Sign In with Plex…") }
+                PartLink("Add Jellyfin Server…") { AppSettings.leave { nav.addsJellyfin = true } }.spot("Add Jellyfin Server…")
+                if store.hasPlex { PartLink("Sign Out of Plex…") { leavesPlex = true }.spot("Sign Out of Plex…") }
+                PartLink("Reload Library") { Haptics.drop(); Task { await store.loadAgain() } }.spot("Reload Library")
+            }
         }
         .task { await store.lookAround() }
         .task { await store.loadUsers() }
-        .alert(leaving?.kind == .jellyfin ? "Sign out of “\(leaving?.name ?? "")”?" : "Sign out of Plex?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), presenting: leaving) { server in
-            Button("Sign Out", role: .destructive) { leave { server.kind == .jellyfin ? store.remove(server) : store.signOutOfPlex() } }
+        .alert("Sign out of Plex?", isPresented: $leavesPlex) {
+            Button("Sign Out", role: .destructive) { AppSettings.leave { store.signOutOfPlex() } }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in Text("The queue is cleared. Your music stays on the server.") }
+        } message: { Self.leavingMeans }
+        .alert("Sign out of “\(leaving?.name ?? "")”?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), presenting: leaving) { server in
+            Button("Sign Out", role: .destructive) { AppSettings.leave { store.remove(server) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Self.leavingMeans }
+    }
+
+    @ViewBuilder private func rows(_ server: MusicServer) -> some View {
+        let libraries = store.libraries[server.id]
+        if store.hasExpired(server) {
+            LabeledContent {
+                Button("Sign In Again…") { AppSettings.leave { if server.kind == .plex { store.beginSignIn() } else { nav.addsJellyfin = true } } }
+            } label: { Text("Your sign-in has ended."); Text("Your downloads and settings are still here.") }
+        } else {
+            LabeledContent("Status") {
+                if store.checking.contains(server.id), libraries == nil { PartStatus("Connecting…", .busy) }
+                else if libraries == nil || store.unreachable.contains(server.id) { PartStatus("Can’t Be Reached", .problem) }
+                else { PartStatus("Connected", .good) }
+            }
+        }
+        if let libraries {
+            ForEach(libraries) { library in
+                Switch(library.title, isOn: Binding(get: { store.isOn(library, on: server) }, set: { store.set(library, on: server, to: $0) }))
+                    .spot("library/" + server.id + "/" + library.id)
+            }
+            if libraries.isEmpty { Text("No music here.").foregroundStyle(.secondary) }
+        }
+        if server.kind == .jellyfin { PartLink("Sign Out…") { leaving = server }.spot("signout/" + server.id) }
     }
 }
 
@@ -230,35 +66,33 @@ private struct PlexUsers: View {
     @State private var pin = ""
 
     var body: some View {
-        Group {
-            if store.plexUsers.count > 1 {
-                Section {
-                    ForEach(store.plexUsers) { user in
-                        Button { choose(user) } label: {
-                            HStack(spacing: 10) {
-                                UserPicture(user: user)
-                                Text(user.name)
-                                if user.needsPin { Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(.tertiary) }
-                                Spacer()
-                                if store.switchingTo == user.id { ProgressView().controlSize(.small) }
-                                else if store.plexUser == user.id { Image(systemName: "checkmark").fontWeight(.semibold) }
-                            }
-                            .contentShape(Rectangle())
+        if store.plexUsers.count > 1 {
+            PartCard("Plex User", note: "Ratings, playlists and play counts belong to each user.") {
+                ForEach(store.plexUsers) { user in
+                    Button { choose(user) } label: {
+                        HStack(spacing: 10) {
+                            UserPicture(user: user)
+                            Text(user.name)
+                            if user.needsPin { Image(systemName: "lock.fill").font(.scaled(size: 10)).foregroundStyle(.tertiary) }
+                            Spacer(minLength: 0)
+                            if store.switchingTo == user.id { ProgressView().controlSize(.small) }
+                            else if store.plexUser == user.id { Image(systemName: "checkmark").fontWeight(.semibold) }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(store.switchingTo != nil)
-                        .accessibilityAddTraits(store.plexUser == user.id ? .isSelected : [])
                     }
-                } header: { Text("Plex User") } footer: { Text("Ratings, playlists and play counts belong to each user.") }
+                    .buttonStyle(PartRowButtonStyle())
+                    .disabled(store.switchingTo != nil)
+                    .accessibilityAddTraits(store.plexUser == user.id ? .isSelected : [])
+                    .spot("user/" + user.id)
+                }
             }
-        }
-        .alert("PIN for \(asking?.name ?? "")", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { user in
-            SecureField("PIN", text: $pin)
-                #if os(iOS)
-                .keyboardType(.numberPad)
-                #endif
-            Button("Switch") { store.switchUser(to: user, pin: pin) }
-            Button("Cancel", role: .cancel) {}
+            .alert("PIN for \(asking?.name ?? "")", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { user in
+                SecureField("PIN", text: $pin)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
+                Button("Switch") { store.switchUser(to: user, pin: pin) }
+                Button("Cancel", role: .cancel) {}
+            }
         }
     }
 
@@ -275,7 +109,7 @@ private struct UserPicture: View {
     var body: some View {
         ZStack {
             if let image = loaded ?? user.picture.flatMap({ ImageLoader.shared.cachedPicture($0) }) { Image(platform: image).resizable().scaledToFill().transition(.opacity) }
-            else { Text(user.name.prefix(1).uppercased()).font(.system(size: 12, weight: .bold)).frame(width: 26, height: 26).background(.primary.opacity(0.1)) }
+            else { Text(user.name.prefix(1).uppercased()).font(.scaled(size: 12, weight: .bold)).frame(width: 26, height: 26).background(.primary.opacity(0.1)) }
         }
         .task(id: user.picture) {
             guard let url = user.picture, ImageLoader.shared.cachedPicture(url) == nil, let image = await ImageLoader.shared.picture(url) else { return }
@@ -289,163 +123,187 @@ private struct UserPicture: View {
 enum ScreenStaysOn: String, CaseIterable, Identifiable {
     case never, lyrics, always
     var id: String { rawValue }
-    var title: String { switch self { case .never: "Never"; case .lyrics: "With Lyrics"; case .always: "Always" } }
+    var title: String { switch self { case .never: say("Never"); case .lyrics: say("With Lyrics"); case .always: say("Always") } }
 }
 
-struct AppearanceSettings: View {
+struct AppearancePage: View {
     @AppStorage("screenStaysOn") private var staysOn = ScreenStaysOn.lyrics
     @AppStorage("look") private var look = Look.system
     @AppStorage("accent") private var accent = Accent.neutral
-    @AppStorage("haptics") private var haptics = true
 
     var body: some View {
-        Section {
-            Picker("Look", selection: $look) { ForEach(Look.allCases) { Text($0.title).tag($0) } }
-            LabeledContent("Accent Color") {
-                HStack(spacing: 7) {
-                    ForEach(Accent.allCases) { option in
-                        Button { accent = option } label: {
-                            Circle().fill(option.color).frame(width: 19, height: 19)
-                                .overlay { if accent == option { Circle().fill(.background).frame(width: 7, height: 7) } }
+        PartPage("Appearance") {
+            PartCard {
+                PartPicker("Look", selection: $look) { ForEach(Look.allCases) { Text($0.title).tag($0) } }.spot("Look")
+                LabeledContent("Accent Color") {
+                    HStack(spacing: 7) {
+                        ForEach(Accent.allCases) { option in
+                            Button { accent = option } label: {
+                                Circle().fill(option.color).frame(width: 19, height: 19)
+                                    .overlay { if accent == option { Circle().fill(.background).frame(width: 7, height: 7) } }
+                                    .padding(.vertical, 12).padding(.horizontal, 3.5).contentShape(Rectangle()).padding(.vertical, -12).padding(.horizontal, -3.5)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(option.title)
+                            .accessibilityAddTraits(accent == option ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(option.rawValue.capitalized)
-                        .accessibilityAddTraits(accent == option ? .isSelected : [])
                     }
                 }
+                .spot("Accent Color")
             }
-            Switch("Haptic Feedback", isOn: $haptics)
+            #if os(iOS)
+            PartCard { PartPicker("Keep Screen On in Player", selection: $staysOn) { ForEach(ScreenStaysOn.allCases) { Text($0.title).tag($0) } }.spot("Keep Screen On in Player") }
+            #endif
         }
-        #if os(iOS)
-        Section { Picker("Keep Screen On in Player", selection: $staysOn) { ForEach(ScreenStaysOn.allCases) { Text($0.title).tag($0) } } }
-        #endif
     }
 }
 
-struct PagesSettings: View {
-    @State private var editsHome = false
+struct PagesPage: View {
     var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Cover Size")
-                CoverSizeSlider()
-                CoverSizePreview()
-            }
-            .padding(.vertical, 4)
-        }
-        Section {
-            Switch(LibraryStore.shared.client?.usesHearts == true ? "Favorite Buttons" : "Star Ratings", isOn: Extras.binding(\.ratings))
-            Switch("Release Year of Albums", isOn: Extras.binding(\.year))
-            Switch("Play Counts", isOn: Extras.binding(\.plays))
-            Switch("Download Marks on Songs", isOn: Extras.binding(\.songMarks))
-            Switch("Top Songs on Artist Pages", isOn: Extras.binding(\.topSongs))
-        } header: { Text("Show") }
-        Section {
-            Button {
-                editsHome = true
-            } label: {
-                LabeledContent("Shelves on Home") {
-                    HStack(spacing: 8) { Text("\(HomeLayout.shared.shelves.count)").monospacedDigit(); Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary) }
+        PartPage("Pages") {
+            PartCard {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Cover Size")
+                    CoverSizeSlider()
+                    CoverSizePreview()
                 }
-                .contentShape(Rectangle())
+                .padding(.vertical, 6)
+                .spot("Cover Size")
             }
-            .buttonStyle(.plain)
-            // From here, so "Done" leads back here.
-            .sheet(isPresented: $editsHome) { HomeEditor() }
+            RatingsSettings()
+            PartCard("Show") {
+                Switch("Release Year of Albums", isOn: Extras.binding(\.year)).spot("Release Year of Albums")
+                Switch("Play Counts", isOn: Extras.binding(\.plays)).spot("Play Counts")
+                Switch("Download Marks on Songs", isOn: Extras.binding(\.songMarks)).spot("Download Marks on Songs")
+                Switch("Top Songs on Artist Pages", isOn: Extras.binding(\.topSongs)).spot("Top Songs on Artist Pages")
+            }
+            ShelvesRow()
         }
     }
 }
 
-struct LyricsSettingsSections: View {
+/// From here, so "Done" leads back here.
+private struct ShelvesRow: View {
+    @Bindable private var layout = HomeLayout.shared
+    var body: some View {
+        PartCard {
+            Button { layout.editsFromSettings = true } label: {
+                HStack(spacing: 12) {
+                    Text("Shelves on Home")
+                    Spacer(minLength: 0)
+                    Text("\(layout.shelves.count)").monospacedDigit().foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(PartRowButtonStyle())
+            .spot("Shelves on Home")
+        }
+        .sheet(isPresented: $layout.editsFromSettings) { HomeEditor() }
+    }
+}
+
+struct LyricsPage: View {
     @ObservedObject private var settings = LyricsSettings.shared
+    @AppStorage(LyricsProvider.setting) private var online = LyricsProvider.standard
 
     var body: some View {
-        Section {
-            Picker("Highlight", selection: $settings.syncMode) { ForEach(SyncMode.allCases) { Text($0.title).tag($0) } }
-            Picker("Display", selection: $settings.displayMode) { ForEach(DisplayMode.allCases) { Text($0.title).tag($0) } }
-            Picker("Alignment", selection: $settings.alignment) { ForEach(LyricsAlignment.allCases) { Text($0.title).tag($0) } }
-            LabeledContent("Text Size") { Slider(value: $settings.scale, in: 0.7...1.8).frame(maxWidth: 200) }
-        } footer: {
-            Text("From LRCLIB and NetEase. Only title, artist, album and length are sent to find them.")
+        PartPage("Lyrics") {
+            PartCard {
+                PartPicker("Highlight", selection: $settings.syncMode) { ForEach(SyncMode.allCases) { Text($0.title).tag($0) } }.spot("Highlight")
+                PartPicker("Display", selection: $settings.displayMode) { ForEach(DisplayMode.allCases) { Text($0.title).tag($0) } }.spot("Display")
+                PartPicker("Alignment", selection: $settings.alignment) { ForEach(LyricsAlignment.allCases) { Text($0.title).tag($0) } }.spot("Alignment")
+                PartSlider("Text Size", value: Binding(get: { Double(settings.scale) }, set: { settings.scale = $0 }), in: 0.7...1.8, step: 0.05) { "\(Int(($0 * 100).rounded())) %" }.spot("Text Size")
+            }
+            PartCard(note: "Title, artist, album and length of the songs you play or download are sent to \(LyricsProvider.places) to find their lyrics. Nothing else goes along. Turned off, there are only lyrics that were found before, and files of your own.") {
+                Switch("Look Up Lyrics Online", isOn: $online).onChange(of: online) { LyricsSession.shared.settingChanged() }.spot("Look Up Lyrics Online")
+            }
         }
     }
 }
 
-struct PlaybackSettings: View {
+struct PlaybackPage: View {
     @AppStorage("transition") private var transition = Transition.off
     @AppStorage("crossfadeSeconds") private var seconds = 6.0
     @AppStorage("autoplayAfterAlbum") private var afterAlbum = Autoplay.AfterAlbum.next
     @AppStorage("autoplayPortion") private var portion = Autoplay.Portion.songs
     @AppStorage("autoplayCounts") private var autoplayCounts = true
-    @AppStorage("lockFavorite") private var lockFavorite = true
+    @AppStorage("lockFavorite") private var lockFavorite = false
     @AppStorage("evenVolume") private var evenVolume = true
     @AppStorage("pressedAgain") private var again = Player.Again.restart
     private var player: Player { .shared }
 
+    private var autoplayNote: String {
+        (afterAlbum == .similar ? say("Similar music follows when the queue runs out.") : say("The artist’s other albums follow in order, then similar music."))
+        + (player.autoplay && !autoplayCounts ? "\n" + say("Songs autoplay chooses stay out of your history, and your server doesn’t count them as played.") : "")
+    }
+
     var body: some View {
-        Section {
-            Picker("Between Songs", selection: $transition.animation()) { ForEach(Transition.allCases) { Text($0.title).tag($0) } }
-            if transition == .crossfade {
-                LabeledContent("Crossfade") {
-                    HStack { Slider(value: $seconds, in: 2...12, step: 1).frame(maxWidth: 170); Text("\(Int(seconds)) s").monospacedDigit().foregroundStyle(.secondary).frame(width: 34, alignment: .trailing) }
+        PartPage("Playback") {
+            PartCard(nil, note: transition.explanation.isEmpty ? nil : transition.explanation) {
+                PartPicker("Between Songs", selection: $transition.animation()) { ForEach(Transition.allCases) { Text($0.title).tag($0) } }.spot("Between Songs")
+                if transition == .crossfade { PartSlider("Crossfade", value: $seconds, in: 2...12, step: 1) { "\(Int($0)) s" }.spot("Crossfade") }
+            }
+            PartCard(note: "Evened out, all songs are about equally loud. Albums keep their own balance.\nSingle songs can be set to mono in their menu.") {
+                Switch("Even Out Volume", isOn: $evenVolume).onChange(of: evenVolume) { player.evenVolumeChanged() }.spot("Even Out Volume")
+                Switch("Mono", isOn: Binding(get: { Mono.shared.everything }, set: { Mono.shared.everything = $0 })).spot("Mono")
+            }
+            PartCard(nil, note: autoplayNote) {
+                Switch("Autoplay", isOn: Binding(get: { player.autoplay }, set: { on in withAnimation { player.autoplay = on } })).spot("Autoplay")
+                if player.autoplay {
+                    PartPicker("After an Album", selection: $afterAlbum) { ForEach(Autoplay.AfterAlbum.allCases) { Text($0.title).tag($0) } }
+                        .onChange(of: afterAlbum) { player.autoplaySettingChanged() }.spot("After an Album")
+                    PartPicker("Add Similar Music As", selection: $portion) { ForEach(Autoplay.Portion.allCases) { Text($0.title).tag($0) } }
+                        .onChange(of: portion) { player.autoplaySettingChanged() }.spot("Add Similar Music As")
+                    Switch("Add to Recently Played", isOn: $autoplayCounts).spot("Add to Recently Played")
                 }
             }
-        } footer: { if !transition.explanation.isEmpty { Text(transition.explanation) } }
-        Section {
-            Switch("Even Out Volume", isOn: $evenVolume).onChange(of: evenVolume) { player.evenVolumeChanged() }
-            Switch("Mono", isOn: Binding(get: { Mono.shared.everything }, set: { Mono.shared.everything = $0 }))
-        } footer: { Text("Evened out, all songs are about equally loud. Albums keep their own balance.\nSingle songs can be set to mono in their menu.") }
-        Section {
-            Switch("Autoplay", isOn: Binding(get: { player.autoplay }, set: { on in withAnimation { player.autoplay = on } }))
-            if player.autoplay {
-                Picker("After an Album", selection: $afterAlbum) { ForEach(Autoplay.AfterAlbum.allCases) { Text($0.title).tag($0) } }
-                    .onChange(of: afterAlbum) { player.autoplaySettingChanged() }
-                Picker("Add Similar Music As", selection: $portion) { ForEach(Autoplay.Portion.allCases) { Text($0.title).tag($0) } }
-                    .onChange(of: portion) { player.autoplaySettingChanged() }
-                Switch("Add to Recently Played", isOn: $autoplayCounts)
-            }
-        } footer: {
-            Text(afterAlbum == .similar ? "Similar music follows when the queue runs out."
-                 : "The artist’s other albums follow in order, then similar music.")
-            + Text(player.autoplay && !autoplayCounts ? "\nSongs autoplay chooses stay out of your history, and your server doesn’t count them as played." : "")
-        }
-        Section {
-            ForEach([("Skip Back Button", \Extras.skipBack), ("Skip Ahead Button", \Extras.skipAhead)], id: \.0) { name, value in
-                Picker(name, selection: Extras.binding(value)) {
-                    Text("Off").tag(0)
-                    ForEach(Extras.skips, id: \.self) { Text("\($0) Seconds").tag($0) }
-                }
+            PartCard {
+                skip("Skip Back Button", \.skipBack).spot("Skip Back Button")
+                skip("Skip Ahead Button", \.skipAhead).spot("Skip Ahead Button")
             }
             #if os(iOS)
-            Toggle("Favorite Button on Lock Screen", isOn: $lockFavorite).onChange(of: lockFavorite) { player.updateLockButton() }
+            if Rating.isOn {
+                let hearts = LibraryStore.shared.onlyHearts
+                PartCard(nil, note: hearts ? say("Adds the song to your favorites. iOS shows no buttons for shuffle or repeat there.") : say("Gives the song five stars. iOS shows no buttons for shuffle or repeat there.")) {
+                    Switch(hearts ? say("Heart on Lock Screen") : say("Star on Lock Screen"), isOn: $lockFavorite).onChange(of: lockFavorite) { player.updateLockButton() }.spot("Star on Lock Screen")
+                }
+            }
             #endif
+            PartCard { PartPicker("Pressing the Playing Song", selection: $again) { ForEach(Player.Again.allCases) { Text($0.title).tag($0) } }.spot("Pressing the Playing Song") }
+            HistorySettings()
         }
-        Section {
-            Picker("Pressing the Playing Song", selection: $again) { ForEach(Player.Again.allCases) { Text($0.title).tag($0) } }
+    }
+
+    private func skip(_ name: LocalizedStringResource, _ value: ReferenceWritableKeyPath<Extras, Int>) -> some View {
+        PartPicker(name, selection: Extras.binding(value)) {
+            Text("Off").tag(0)
+            ForEach(Extras.skips, id: \.self) { Text("\($0) Seconds").tag($0) }
         }
-        HistorySettings()
     }
 }
 
-struct QualitySettings: View {
+struct QualityPage: View {
     @AppStorage("streamQuality") private var quality = Quality.automatic
     @AppStorage("streamQualityMobile") private var mobileQuality = Quality.automatic
     @AppStorage("preloadCount") private var preload = 3
     @AppStorage("preloadMobile") private var mobile = false
 
     var body: some View {
-        Section {
-            Picker(Platform.usualNet, selection: $quality) { ForEach(Quality.allCases) { Text($0.title).tag($0) } }
-            Picker("On \(Platform.mobileNet)", selection: $mobileQuality) { ForEach(Quality.allCases) { Text($0.title).tag($0) } }
-        } header: { Text("Streaming") } footer: { Text("Automatic plays the original and steps down when the connection is slow.") }
-        .onChange(of: quality) { Player.shared.streamQualityChanged() }
-        .onChange(of: mobileQuality) { Player.shared.streamQualityChanged() }
-        Section {
-            Picker("Load Ahead", selection: $preload) {
-                Text("Next song").tag(1); Text("Next 3 songs").tag(3); Text("Next 5 songs").tag(5); Text("Next 10 songs").tag(10); Text("Next 25 songs").tag(25); Text("Next 50 songs").tag(50)
+        PartPage("Quality") {
+            PartCard("Streaming", note: "Automatic plays the original and steps down when the connection is slow.") {
+                PartPicker(Platform.onUsualNet, selection: $quality) { ForEach(Quality.allCases) { Text($0.title).tag($0) } }.spot("streaming/usual")
+                PartPicker(Platform.onMobileNet, selection: $mobileQuality) { ForEach(Quality.allCases) { Text($0.title).tag($0) } }.spot("streaming/mobile")
             }
-            .onChange(of: preload) { Player.shared.preloadSettingChanged() }
-            Switch("Also on \(Platform.mobileNet)", isOn: $mobile).onChange(of: mobile) { Player.shared.preloadSettingChanged() }
+            .onChange(of: quality) { Player.shared.streamQualityChanged() }
+            .onChange(of: mobileQuality) { Player.shared.streamQualityChanged() }
+            PartCard {
+                PartPicker("Load Ahead", selection: $preload) {
+                    Text("Next song").tag(1)
+                    ForEach([3, 5, 10, 25, 50], id: \.self) { Text("Next \($0) songs").tag($0) }
+                }
+                .onChange(of: preload) { Player.shared.preloadSettingChanged() }.spot("Load Ahead")
+                Switch(Platform.alsoOnMobileNet, isOn: $mobile).onChange(of: mobile) { Player.shared.preloadSettingChanged() }.spot("preload/mobile")
+            }
         }
     }
 }

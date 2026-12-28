@@ -4,7 +4,17 @@ import SwiftUI
 @MainActor @Observable
 final class Extras {
     static let shared = Extras()
-    var ratings = UserDefaults.standard.object(forKey: "showsRatings") as? Bool ?? true { didSet { UserDefaults.standard.set(ratings, forKey: "showsRatings") } }
+    /// Stars or hearts, and everything that goes with them. Off: nothing in the app says anything about ratings.
+    var ratings = UserDefaults.standard.object(forKey: "showsRatings") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(ratings, forKey: "showsRatings")
+            Player.shared.updateLockButton()
+            guard !ratings else { return }
+            // Pages sorted by rating go back to their usual order.
+            for (key, value) in UserDefaults.standard.dictionaryRepresentation() where key.hasPrefix("sort.") && (value as? String)?.hasPrefix("rating") == true { UserDefaults.standard.removeObject(forKey: key) }
+            Navigator.shared.leave(.rated)
+        }
+    }
     var year = UserDefaults.standard.bool(forKey: "showsYear") { didSet { UserDefaults.standard.set(year, forKey: "showsYear") } }
     var plays = UserDefaults.standard.bool(forKey: "showsPlays") { didSet { UserDefaults.standard.set(plays, forKey: "showsPlays") } }
     var topSongs = UserDefaults.standard.object(forKey: "showsTopSongs") as? Bool ?? true { didSet { UserDefaults.standard.set(topSongs, forKey: "showsTopSongs") } }

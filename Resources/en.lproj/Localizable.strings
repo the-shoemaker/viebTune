@@ -1,0 +1,2 @@
+/* A shelf on Home without a name of its own: its order, then what it shows, as in "Newest Albums". */
+"shelf title" = "%1$@ %2$@";

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<!-- The picture on top of the README. Make it again: swift scripts/dev/picture.swift design/store/banner.html /tmp/banner.png 2560 1280, then cwebp -q 90 /tmp/banner.png -o docs/images/banner.webp -->
+<meta charset="utf-8">
+<style>
+  * { margin: 0; box-sizing: border-box }
+  body { width: 2560px; height: 1280px; overflow: hidden; position: relative; color: #fff; font-family: -apple-system, system-ui;
+    background: radial-gradient(1500px 1100px at 8% 100%, #0d5a56 0%, transparent 70%), radial-gradient(1500px 1200px at 100% 0%, #8a6420 0%, transparent 68%), radial-gradient(900px 700px at 62% 90%, #4d4214 0%, transparent 75%), #14241f }
+  .words { position: absolute; left: 150px; top: 0; bottom: 0; width: 900px; display: flex; flex-direction: column; justify-content: center }
+  .name { display: flex; align-items: center; gap: 30px; font-size: 58px; font-weight: 600; letter-spacing: -1px; margin-bottom: 62px }
+  .name img { width: 132px; height: 132px; margin: -8px }
+  h1 { font-size: 128px; line-height: 1.02; font-weight: 700; letter-spacing: -5px }
+  p { margin-top: 46px; font-size: 46px; line-height: 1.35; color: rgba(255,255,255,.72); letter-spacing: -.6px }
+  .mac { position: absolute; left: 1090px; top: 170px; width: 1720px; border-radius: 26px; box-shadow: 0 60px 140px rgba(0,0,0,.5), 0 0 0 2px rgba(255,255,255,.1) }
+  .phone { position: absolute; left: 1000px; top: 560px; width: 400px; padding: 13px; border-radius: 76px; background: #0b0b0c; box-shadow: 0 50px 110px rgba(0,0,0,.6), 0 0 0 2px rgba(255,255,255,.16) }
+  .phone img { display: block; width: 100%; border-radius: 63px }
+</style>
+<div class="words">
+  <div class="name"><img src="../../docs/images/icon.png" alt="">viebTune</div>
+  <h1>The music<br>on your own<br>server.</h1>
+  <p>For Plex and Jellyfin.<br>Free and open source.</p>
+</div>
+<img class="mac" src="../../docs/images/mac-lyrics.webp" alt="">
+<div class="phone"><img src="../../docs/images/iphone-home.webp" alt=""></div>

@@ -53,8 +53,8 @@ struct FeatureShelf: View {
     }
     private var texts: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(source?.title ?? title).font(.system(size: 17, weight: .bold)).lineLimit(2)
-            Text(subtitle).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+            Text(source?.title ?? title).font(.scaled(size: 17, weight: .bold)).lineLimit(2)
+            Text(subtitle).font(.scaled(size: 13)).foregroundStyle(.secondary).lineLimit(1)
         }
     }
     private var buttons: some View {
@@ -78,7 +78,7 @@ struct SongsPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    PageTitle(title)
+                    PageHeading(title)
                     Spacer()
                     Button("Shuffle", systemImage: "shuffle") { Player.shared.play(items, shuffled: true, title: title) }.buttonStyle(QuietButton(small: true))
                 }
@@ -87,7 +87,7 @@ struct SongsPage: View {
             }
             .pagePadding()
         }
-        .modifier(FindInPage(text: $find, prompt: "Find in \(title)"))
+        .modifier(FindInPage(text: $find, prompt: say("Find in \(title)")))
     }
 }
 
@@ -112,7 +112,7 @@ struct ItemChooser: View {
                         Artwork(path: item.thumb, pixels: 120, shape: kind == .artist ? .circle : .rounded(6)).frame(width: 40, height: 40)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(item.title).foregroundStyle(.primary)
-                            if !item.artistName.isEmpty { Text(item.artistName).font(.system(size: rowFont - 2)).foregroundStyle(.secondary) }
+                            if !item.artistName.isEmpty { Text(item.artistName).font(.scaled(size: rowFont - 2)).foregroundStyle(.secondary) }
                         }
                         .lineLimit(1)
                         Spacer(minLength: 0)
@@ -126,7 +126,7 @@ struct ItemChooser: View {
             .navigationTitle(kind == .album ? "Choose an Album" : kind == .artist ? "Choose an Artist" : "Choose a Playlist")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             #if os(iOS)
-            .toolbarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.inline).partSoftTop()
             #endif
         }
         #if os(macOS)
