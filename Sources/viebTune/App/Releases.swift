@@ -33,7 +33,7 @@ struct Release: Identifiable {
     #endif
 
     private static let every = [
-        Release(version: "1.7.0", day: (2026, 12, 28), time: (23, 27), headline: "Room on the iPad", groups: [
+        Release(version: "1.7.0", day: (2026, 12, 28), time: (23, 59), headline: "Room on the iPad", groups: [
             .init(kind: .new, notes: [
                 "viebTune is made for the iPad now. Sideways, the sidebar with your albums, artists and playlists stays beside every page. Upright, there are tabs at the top and a button that opens it.",
                 "The small player on the iPad has what the Mac’s has: the timeline, shuffle and repeat, lyrics, karaoke, speakers, the queue and the menu for the song.",
@@ -45,6 +45,7 @@ struct Release: Identifiable {
             ]),
             .init(kind: .better, notes: [
                 "On a wide screen, lyrics and the queue open beside the cover.",
+                "On the iPhone, the player closes more smoothly: its lower edge comes to rest together with the upper one.",
                 "Smaller collections aren’t split up by first letter any more when there’s room to see them at a glance.",
             ]),
             .init(kind: .fixed, notes: [

@@ -157,7 +157,10 @@ final class PlayerCard {
         let dock = dock.width > 10 ? dock : CGRect(x: 20, y: size.height - 130, width: size.width - 40, height: 48)
         // Never past open, or the page behind would show, nor below the small player.
         let x = min(max(open, 0), 1)
-        return CGRect(x: dock.minX * (1 - x), y: dock.minY * (1 - x), width: dock.width + (size.width - dock.width) * x, height: dock.height + (size.height - dock.height) * x)
+        // The lower edge has only a few points to go. Spread over the whole way, it would be there long before the upper one and seem to stop short.
+        // So it stays down until the card is halfway, and then both come to rest together.
+        let up = 1 - min(x / 0.5, 1), top = dock.minY * (1 - x), bottom = size.height - (size.height - dock.maxY) * up * up
+        return CGRect(x: dock.minX * (1 - x), y: top, width: dock.width + (size.width - dock.width) * x, height: bottom - top)
     }
 }
 
