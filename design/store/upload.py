@@ -132,12 +132,12 @@ def price():
     body["included"] = [item("appPrices", {"startDate": None}, "${free}", appPricePoint=ref("appPricePoints", free))["data"]]
     api("POST", "/v1/appPriceSchedules", body)
     # Not in mainland China: apps there need a registration number of their own.
-    countries = [t["id"] for t in every("/v1/territories?limit=200") if t["id"] != "CHN"]
+    countries = [t["id"] for t in every("/v1/territories?limit=200")]
     body = item("appAvailabilities", {"availableInNewTerritories": True}, app=ref("apps", app),
                 territoryAvailabilities=[ref("territoryAvailabilities", "${%s}" % c) for c in countries])
-    body["included"] = [item("territoryAvailabilities", {"available": True}, "${%s}" % c, territory=ref("territories", c))["data"] for c in countries]
+    body["included"] = [item("territoryAvailabilities", {"available": c != "CHN"}, "${%s}" % c, territory=ref("territories", c))["data"] for c in countries]
     api("POST", "/v2/appAvailabilities", body)
-    print(f"Free in {len(countries)} countries")
+    print(f"Free in {len(countries) - 1} countries")
 
 
 def upload(library, file, category, name):
