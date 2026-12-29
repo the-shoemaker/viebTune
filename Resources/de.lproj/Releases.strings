@@ -9,6 +9,7 @@
 "Autoplay also finds something when you start a single song while the first one of a queue is playing." = "Autoplay findet auch dann etwas, wenn du einen einzelnen Song startest, während der erste einer Warteschlange läuft.";
 "Smaller collections aren’t split up by first letter any more when there’s room to see them at a glance." = "Kleinere Sammlungen werden nicht mehr nach Anfangsbuchstaben aufgeteilt, wenn man sie auf einen Blick sieht.";
 "On the iPhone, the player closes more smoothly: its lower edge comes to rest together with the upper one." = "Auf dem iPhone schliesst sich der Player ruhiger: Die untere Kante kommt zusammen mit der oberen an.";
+"The icon is wine red now." = "Das Symbol ist jetzt weinrot.";
 "On a wide screen, lyrics and the queue open beside the cover." = "Auf einem breiten Bildschirm öffnen sich Songtext und Warteschlange neben dem Cover.";
 "Out in the open" = "Für alle da";
 "viebTune for the Mac is on GitHub, free for everyone. From now on it can update itself: it asks once, and you can change that under About." = "viebTune für den Mac gibt es jetzt kostenlos auf GitHub. Ab jetzt kann es sich selbst aktualisieren: Es fragt einmal, und unter «Über» kannst du das ändern.";
