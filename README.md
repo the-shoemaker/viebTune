@@ -59,13 +59,15 @@ Karaoke turns down the voice while the music keeps playing. That happens on your
 
 AutoMix matches the tempo of two songs and lines up their beats. Middle and treble blend over, and the bass changes hands on a single beat. If you'd rather not, choose a plain crossfade or no gap at all.
 
-When the queue runs out, Autoplay continues with the artist's next album or with music that fits.
+When the queue runs out, Autoplay continues with the artist's next album or with music that fits. You can also start a radio from any song, album or artist. A sleep timer fades the music out after a while, or stops it after the song.
 
 ### Keep your own order
 
 <img src="docs/images/mac-album.webp" alt="An album with the queue beside it">
 
 - Drag songs into the queue, onto playlists and up and down in both.
+- Select several songs at once, to queue them, download them or put them in a playlist.
+- Give a playlist a picture of your own.
 - Pin albums, artists and collections to the sidebar.
 - Choose the shelves on Home yourself: what's in them, how it's sorted and how many covers they show.
 - Rate songs and albums with stars. The rating is saved on your server.
