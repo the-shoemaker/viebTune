@@ -155,7 +155,7 @@ enum DevTools {
                 exit(0)
             }
             case "cpu": Task { try? await Task.sleep(for: .seconds(6)); print(String(format: "cpu %.0f %%", await cpuShare(over: 6))); exit(0) }
-            case "scrolltest": Task { try? await Task.sleep(for: .seconds(4)); await testScrolling(); exit(0) }
+            case "scrolltest": Task { try? await Task.sleep(for: .seconds(4)); await testScrolling(pointer: parts.count > 1); exit(0) } // scrolltest:pointer with one lying on the rows
             case "karaoketest": Task { await testKaraoke(); exit(0) }
             case "swaptest": Task { await testSwap(); exit(0) }
             case "karaoke": Task { try? await Task.sleep(for: .seconds(1)); Karaoke.shared.turnOn() }
@@ -169,21 +169,70 @@ enum DevTools {
             case "ends": Task { await testEnds(parts[1]); exit(0) }
             case "panel": Task { await testPanel(parts[1]); exit(0) }
             case "menubar": Task { await testMenuBar(parts[1]); exit(0) }
-            case "picktest": Task { @MainActor in // clicks rows: picktest:x:y of the first, z of the row height
+            case "keystest": Task { @MainActor in // the keys for searching and for the sidebar, without coming to the front. keystest:folder
+                try? await Task.sleep(for: .seconds(4))
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.toolbar != nil }) else { note("no window"); exit(1) }
+                @MainActor func key(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) async {
+                    // What a real keyboard sends, whatever its layout.
+                    guard let raw = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true) else { return }
+                    raw.flags = CGEventFlags(rawValue: UInt64(flags.rawValue))
+                    guard let e = NSEvent(cgEvent: raw) else { return }
+                    let took = window.performKeyEquivalent(with: e) ? "window" : NSApp.mainMenu?.performKeyEquivalent(with: e) == true ? "menu" : "nobody"
+                    try? await Task.sleep(for: .milliseconds(900))
+                    let editor = window.firstResponder as? NSTextView, field = editor?.delegate as? NSTextField
+                    note("\(flags.contains(.shift) ? "shift " : flags.contains(.option) ? "option " : "")\(text): \(took), section \(String(describing: nav.section ?? .home).prefix(40)), path \(nav.path.count), stage \(nav.stage), cursor in \(field.map { $0 is NSSearchField ? "the search for everything" : "“\($0.placeholderString ?? "")”" } ?? "nothing"), playing \(Player.shared.track?.title ?? "-") \(Player.shared.isPlaying)")
+                }
+                for menu in NSApp.mainMenu?.items ?? [] { for item in menu.submenu?.items ?? [] where item.keyEquivalent.lowercased() == "f" { note("\(menu.title) > \(item.title): \(item.keyEquivalent) \(item.keyEquivalentModifierMask.rawValue >> 17)") } }
+                note("numbered: " + SidebarLayout.shared.numbered.map(\.title).joined(separator: ", "))
+                await key("2", 19); await key("4", 21); await key("f", 3); await key("F", 3, [.command, .shift])
+                nav.section = .home; nav.open(.album(id: "200")); try? await Task.sleep(for: .seconds(1)); await key("f", 3); await key("F", 3, [.command, .shift]); photograph(to: parts[1] + "/after-shift.png"); await key("f", 3); photograph(to: parts[1] + "/again.png")
+                window.makeFirstResponder(nil); await key("f", 3, [.command, .option]); await key("f", 3)
+                window.makeFirstResponder(nil); nav.showStage(true); try? await Task.sleep(for: .seconds(1)); await key("F", 3, [.command, .shift])
+                window.makeFirstResponder(nil); withAnimation { nav.columns = .detailOnly }; try? await Task.sleep(for: .seconds(1)); await key("F", 3, [.command, .shift])
+                window.makeFirstResponder(nil); nav.section = .home; await key("1", 18)
+                SidebarLayout.shared.toggle(.library); SidebarLayout.shared.toggle(.browse); try? await Task.sleep(for: .seconds(2))
+                if let i = SidebarLayout.shared.numbered.firstIndex(where: { $0.song != nil }) { note("Go: " + (NSApp.mainMenu?.items.first { $0.title == "Go" }?.submenu?.items.map { "\($0.title) \($0.keyEquivalent)" }.joined(separator: ", ") ?? "")); await key("\(i + 1)", [18, 19, 20, 21, 23, 22, 26, 28, 25][i]); photograph(to: parts[1] + "/song.png") } else { note("no song among them") }
+                SidebarLayout.shared.toggle(.library); SidebarLayout.shared.toggle(.browse)
+                exit(0)
+            }
+            case "picktest": Task { @MainActor in // clicks rows: picktest:x:y of the first:picture:row height. The views are told to take clicks in the background too, so nobody's screen is taken over
                 try? await Task.sleep(for: .seconds(3))
                 guard let window = NSApp.windows.first(where: { $0.isVisible && $0.toolbar != nil }) else { exit(1) }
-                NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); try? await Task.sleep(for: .milliseconds(500))
+                let height = parts.count > 4 ? Double(parts[4]) ?? 40 : 40
+                if AppInfo.env["VIEBTUNE_FRONT"] != nil { NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); try? await Task.sleep(for: .milliseconds(500)) }
                 @MainActor func click(_ row: Double, _ keys: NSEvent.ModifierFlags = [], times: Int = 1) async {
+                    var view = window.contentView?.superview?.hitTest(NSPoint(x: Double(parts[1])!, y: window.frame.height - Double(parts[2])! - row * height))
+                    let yes: @convention(block) (NSView, NSEvent?) -> Bool = { _, _ in true }
+                    while let one = view { class_replaceMethod(type(of: one), #selector(NSView.acceptsFirstMouse(for:)), imp_implementationWithBlock(yes), "c@:@"); view = one.superview }
                     for n in 1...times { for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                        if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: Double(parts[1])!, y: window.frame.height - Double(parts[2])! - row * 40), modifierFlags: keys, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: type == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
+                        if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: Double(parts[1])!, y: window.frame.height - Double(parts[2])! - row * height), modifierFlags: keys, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: type == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
                         try? await Task.sleep(for: .milliseconds(40))
                     } }
                     try? await Task.sleep(for: .milliseconds(500))
                 }
                 @MainActor func tell(_ what: String) { print(what, SongSelection.shared.songs.compactMap(\.index), "playing", Player.shared.track?.index ?? 0) }
-                await click(1); tell("click 2:"); await click(4, .shift); tell("shift 5:"); await click(2, .command); tell("command 3:"); await click(6, .command); tell("command 7:")
+                photograph(to: parts[3] + ".none.png"); await click(1); tell("click 2:"); photograph(to: parts[3] + ".one.png"); await click(4, .shift); tell("shift 5:"); await click(2, .command); tell("command 3:"); await click(6, .command); tell("command 7:")
                 photograph(to: parts[3])
                 await click(3); tell("click 4:"); await click(5, times: 2); tell("double 6:")
+                // After Select in the menu
+                if let list = SongSelection.shared.list, let all = try? await LibraryStore.shared.client?.tracks(ofAlbum: "200") {
+                    let playing = Player.shared.track?.index
+                    SongSelection.shared.begin(all[1].id, in: list, of: all.map { .init(id: $0.id, item: $0) }, playlist: nil); try? await Task.sleep(for: .milliseconds(500)); tell("select 2:")
+                    photograph(to: parts[3] + ".begin.png")
+                    await click(3); tell("click 4:"); await click(5, .shift); tell("shift 6:"); await click(3); tell("click 4 again:"); await click(0, times: 2); tell("double 1, nothing new plays \(Player.shared.track?.index == playing):")
+                    photograph(to: parts[3] + ".select.png")
+                    let songs = all.map { SongSelection.Song(id: $0.id, item: $0) }
+                    SongSelection.shared.begin(songs[0].id, in: list, of: songs, playlist: nil)
+                    await click(5, .shift); tell("1, ⇧6 (1 to 6):"); await click(2); await click(4, .shift); tell("3 out, ⇧5 (1, 2, 6):"); try? await Task.sleep(for: .milliseconds(600)); photograph(to: parts[3] + ".out.png")
+                    await click(3, .shift); tell("⇧4 (1, 2, 4, 5, 6):"); await click(1, .shift); tell("⇧2 (1, 5, 6):"); await click(0); await click(5, .shift); tell("1 out, ⇧6 (nothing):"); print("over: \(SongSelection.shared.list == nil)")
+                    // Into it with ⇧ and out of it with Escape, picture by picture
+                    await click(1)
+                    for (name, run) in [("in", { SongSelection.shared.click(songs[4].id, in: list, of: songs, playlist: nil, keys: .shift) }), ("out", { SongSelection.shared.clear() })] as [(String, () -> Void)] {
+                        run()
+                        for n in 1...8 { try? await Task.sleep(for: .milliseconds(25)); photograph(to: parts[3] + ".\(name)\(n).png") }
+                        try? await Task.sleep(for: .milliseconds(600)); tell("\(name), choosing \(SongSelection.shared.isOn):")
+                    }
+                }
                 exit(0)
             }
             case "chosen": Task { try? await Task.sleep(for: .seconds(4)); await choose() }
@@ -543,6 +592,7 @@ enum DevTools {
                 for _ in 0..<100 where LibraryStore.shared.collections == nil || LibraryStore.shared.albums == nil { try? await Task.sleep(for: .milliseconds(50)) }
                 let store = LibraryStore.shared, layout = SidebarLayout.shared
                 for old in layout.pins { layout.pin(old, false) }
+                for song in (try? await store.client?.tracks(ofAlbum: "200")) ?? [] where (song.index ?? 9) < 3 { layout.pin(song, true) }
                 for new in [store.albums?.first { $0.ratingKey.hasSuffix("201") }, store.artists?.first { $0.ratingKey.hasSuffix("105") }, store.collections?.first].compactMap({ $0 }) { layout.pin(new, true) }
             }
             case "fill", "edit", "choosing": Task { // the dialogs of a playlist
@@ -563,6 +613,98 @@ enum DevTools {
                 search.text = parts[1].replacingOccurrences(of: "_", with: " "); try? await Task.sleep(for: .seconds(0.6))
                 if let n = Int(parts[2]), search.hits.indices.contains(n) { search.open(search.hits[n].entry) }
                 try? await Task.sleep(for: .seconds(Double(parts[3]) ?? 0.7)); photograph(to: String(parts[4]), small: true); exit(0)
+            }
+            case "findway": Task { @MainActor in // with "settings": types, opens the n-th thing found, and tells where the page is at every moment. findway:text:n
+                try? await Task.sleep(for: .seconds(4)); let search = AppSettings.nav
+                search.text = parts[1].replacingOccurrences(of: "_", with: " "); try? await Task.sleep(for: .seconds(0.6))
+                guard let n = Int(parts[2]), search.hits.indices.contains(n), let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width < 900 && $0.frame.width > 400 }) else { note("not found"); exit(1) }
+                func lists(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(lists) }
+                let begin = ProcessInfo.processInfo.systemUptime; var last = ""
+                // Right after each picture: Core Animation draws at 2000000.
+                CFRunLoopAddObserver(CFRunLoopGetMain(), CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { _, _ in MainActor.assumeIsolated {
+                    let from = window.attachedSheet?.contentView ?? window.contentView, found = from.map(lists)?.filter { $0.frame.width > 300 } ?? []
+                    let now = found.map { "\(Int($0.contentView.bounds.minY)) of \(Int($0.documentView?.frame.height ?? 0)) in \(Int($0.contentView.bounds.height))" }.joined(separator: " | ") + (window.attachedSheet == nil ? "" : " sheet") + " lit \(search.lit ?? "-")"
+                    if now != last { note(String(format: "%.3f ", ProcessInfo.processInfo.systemUptime - begin) + now); last = now }
+                } }, .commonModes)
+                search.open(search.hits[n].entry)
+                try? await Task.sleep(for: .seconds(3)); exit(0)
+            }
+            case "songway": Task { @MainActor in // goes to the album of its n-th song, then of its m-th while it's open, and tells where the page is at every moment. songway:n:m:picture:width:height
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.toolbar != nil }), let songs = try? await LibraryStore.shared.client?.tracks(ofAlbum: "200"), let n = Int(parts[1]), let m = Int(parts[2]) else { note("not found"); exit(1) }
+                if parts.count > 5 { window.setContentSize(NSSize(width: Double(parts[4])!, height: Double(parts[5])!)) }
+                try? await Task.sleep(for: .seconds(3))
+                func lists(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(lists) }
+                var begin = ProcessInfo.processInfo.systemUptime, last = ""
+                CFRunLoopAddObserver(CFRunLoopGetMain(), CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { _, _ in MainActor.assumeIsolated {
+                    let found = window.contentView.map(lists)?.filter { $0.frame.width > 500 && $0.frame.height > 300 && !$0.isHiddenOrHasHiddenAncestor } ?? []
+                    let now = found.map { "\(Int($0.contentView.bounds.minY)) of \(Int($0.documentView?.frame.height ?? 0))" }.joined(separator: " | ") + " lit \(SongAim.shared.lit ?? "-")"
+                    if now != last { note(String(format: "%.3f ", ProcessInfo.processInfo.systemUptime - begin) + now); last = now }
+                } }, .commonModes)
+                for (name, i) in [("first", n), ("second", m)] {
+                    begin = ProcessInfo.processInfo.systemUptime; note("== \(name): \(songs[i - 1].title)"); nav.open(songs[i - 1])
+                    try? await Task.sleep(for: .seconds(1.8)); photograph(to: parts[3] + ".\(name).png"); try? await Task.sleep(for: .seconds(2.2))
+                }
+                note("pages open: \(nav.path.count)")
+                nav.back(); try? await Task.sleep(for: .seconds(1)); begin = ProcessInfo.processInfo.systemUptime; note("== the album itself")
+                if let album = LibraryStore.shared.albums?.first(where: { $0.ratingKey.hasSuffix("200") }) { nav.open(album) } else { note("no album") }
+                try? await Task.sleep(for: .seconds(2.5)); exit(0)
+            }
+            case "songsmooth": Task { @MainActor in // the way to a song, again and again: how even the pictures come. songsmooth:n
+                try? await Task.sleep(for: .seconds(4))
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.toolbar != nil }), let songs = try? await LibraryStore.shared.client?.tracks(ofAlbum: "200"), let n = Int(parts[1]), let content = window.contentView else { exit(1) }
+                func lists(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(lists) }
+                let ticks = Ticks(), link = content.displayLink(target: ticks, selector: #selector(Ticks.tick(_:)))
+                // Looked for only now and then: walking through all views at every picture would cost more than what's measured.
+                weak var list: NSScrollView?
+                func find() { list = lists(content).filter { $0.frame.width > 500 && $0.frame.height > 300 && !$0.isHiddenOrHasHiddenAncestor }.last }
+                ticks.place = { Double(list?.contentView.bounds.minY ?? 0) }
+                link.add(to: .main, forMode: .common)
+                for round in 1...4 {
+                    nav.open(songs[n - 1]); try? await Task.sleep(for: .seconds(0.4)); find(); ticks.start(); try? await Task.sleep(for: .seconds(1.6)); note("new \(round): \(ticks.moving)")
+                    ticks.start(); nav.open(songs[0]); try? await Task.sleep(for: .seconds(1.5)); note("open \(round): \(ticks.moving)")
+                    nav.back(); try? await Task.sleep(for: .seconds(1))
+                }
+                exit(0)
+            }
+            case "calm": Task { @MainActor in // what goes on by itself after a page has opened, in tenths of a second. calm, calm:album, calm:artist
+                try? await Task.sleep(for: .seconds(6))
+                let ticks = Ticks(), link = NSApp.windows.first { $0.isVisible && $0.toolbar != nil }!.contentView!.displayLink(target: ticks, selector: #selector(Ticks.tick(_:))); link.add(to: .main, forMode: .common)
+                var t = timespec(); func worked() -> Double { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return Double(t.tv_sec) * 1000 + Double(t.tv_nsec) / 1e6 }
+                for _ in 1...3 {
+                    let id = LibraryStore.shared.albums!.first { $0.ratingKey.hasSuffix("200") }!.ratingKey
+                    ticks.start()
+                    var last = worked(), told: [String] = []
+                    nav.open(.album(id: id))
+                    for _ in 0..<25 { try? await Task.sleep(for: .milliseconds(100)); let now = worked(); told.append(String(format: "%.0f", now - last)); last = now }
+                    note("pictures in the first 0.4 s: \(ticks.count(within: 0.4)), work per 100 ms: " + told.joined(separator: " "))
+                    nav.back(); try? await Task.sleep(for: .seconds(1.5))
+                }
+                exit(0)
+            }
+            case "kitsmooth": Task { @MainActor in // the same way, moved by hand or by AppKit
+                try? await Task.sleep(for: .seconds(4))
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.toolbar != nil }), let content = window.contentView else { exit(1) }
+                func lists(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(lists) }
+                func top() -> NSScrollView? { lists(content).filter { $0.frame.width > 500 && $0.frame.height > 300 && !$0.isHiddenOrHasHiddenAncestor }.last }
+                let ticks = Ticks(), link = content.displayLink(target: ticks, selector: #selector(Ticks.tick(_:)))
+                ticks.place = { Double(top()?.contentView.bounds.minY ?? 0) }
+                link.add(to: .main, forMode: .common)
+                for way in ["hand", "kit", "hand", "kit"] {
+                    for (name, y) in [("new", 300.0), ("open", -52.0)] {
+                        if name == "new" { nav.open(.album(id: LibraryStore.shared.albums!.first { $0.ratingKey.hasSuffix("200") }!.ratingKey)); try? await Task.sleep(for: .seconds(0.5)) }
+                        guard let scroll = top() else { continue }
+                        let clip = scroll.contentView, from = clip.bounds.minY; ticks.start()
+                        if way == "kit" {
+                            NSAnimationContext.runAnimationGroup { $0.duration = 0.55; $0.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut); clip.animator().setBoundsOrigin(NSPoint(x: 0, y: y)); scroll.reflectScrolledClipView(clip) }
+                        } else {
+                            let begin = CACurrentMediaTime()
+                            ticks.step = { let t = min((CACurrentMediaTime() - begin) / 0.55, 1), e = t * t * (3 - 2 * t); clip.scroll(to: NSPoint(x: 0, y: from + (y - from) * e)); scroll.reflectScrolledClipView(clip); if t == 1 { ticks.step = nil } }
+                        }
+                        try? await Task.sleep(for: .seconds(1.2)); note("\(way) \(name): \(ticks.moving)")
+                    }
+                    nav.back(); try? await Task.sleep(for: .seconds(1))
+                }
+                exit(0)
             }
             case "findkeys": Task { @MainActor in // with "settings": the search with the keyboard alone
                 try? await Task.sleep(for: .seconds(4)); let search = AppSettings.nav
@@ -1001,7 +1143,7 @@ enum DevTools {
     }
 
     /// Sends trackpad scrolling through the window and times what each step costs on the main thread.
-    @MainActor private static func testScrolling() async {
+    @MainActor private static func testScrolling(pointer: Bool = false) async {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 500 }) else { return }
         let center = CGPoint(x: window.frame.midX, y: (NSScreen.screens[0].frame.height) - window.frame.midY)
         var costs: [Double] = []
@@ -1013,6 +1155,7 @@ enum DevTools {
                 cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
                 if let event = NSEvent(cgEvent: cg) { (window.contentView?.hitTest(window.contentView!.convert(NSPoint(x: window.frame.width * 0.6, y: window.frame.height / 2), from: nil)) ?? window.contentView)?.scrollWheel(with: event) }
             }
+            if pointer, let e = NSEvent.mouseEvent(with: .mouseMoved, location: NSPoint(x: window.frame.width * 0.6 + Double(i % 2), y: window.frame.height / 2), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0) { NSApp.sendEvent(e) }
             window.displayIfNeeded()
             CATransaction.flush()
             costs.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
@@ -1651,8 +1794,26 @@ enum DevTools {
 /// How far apart the pictures on the screen were.
 private final class Ticks: NSObject {
     private var began = 0.0, last = 0.0, gaps: [(at: Double, long: Double)] = []
-    func start() { began = CACurrentMediaTime(); last = began; gaps = [] }
-    @objc func tick(_ link: CADisplayLink) { let now = CACurrentMediaTime(); gaps.append((last - began, now - last)); last = now }
+    func start() { began = CACurrentMediaTime(); last = began; gaps = []; places = []; work = [] }
+    /// Where a page is scrolled to, at every picture.
+    var place: (() -> Double)?
+    var step: (() -> Void)?
+    func count(within: Double) -> Int { gaps.filter { $0.at < within }.count }
+    private var places: [(at: Double, y: Double)] = [], work: [Double] = []
+    /// What this thread has really worked, however busy the Mac is with other things.
+    private static var worked: Double { var t = timespec(); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return Double(t.tv_sec) * 1000 + Double(t.tv_nsec) / 1e6 }
+    var moving: String {
+        let steps = zip(places.dropFirst(), places).map { (at: $0.at - began, long: ($0.at - $1.at) * 1000, y: $0.y - $1.y) }
+        guard let first = steps.firstIndex(where: { abs($0.y) > 0.4 }), let last = steps.lastIndex(where: { abs($0.y) > 0.4 }) else { return "nothing moved" }
+        let way = steps[first...last]
+        // How much the speed jumps from one picture to the next, against the fastest.
+        let speeds = way.map { $0.y / max($0.long, 1) }, top = speeds.map(abs).max() ?? 1
+        let jumps = zip(speeds.dropFirst(), speeds).map { abs($0 - $1) / top }
+        let cost = work[last + 1] - work[first]
+        return String(format: "work %.0f ms, ", cost) + String(format: "%d pictures from %.2f to %.2f s, longest %.0f ms, still ones %d, speed jumps worst %.0f %% mean %.0f %%", way.count, way.first!.at, way.last!.at, way.map(\.long).max() ?? 0, way.filter { abs($0.y) < 0.05 }.count, (jumps.max() ?? 0) * 100, jumps.reduce(0, +) / Double(max(jumps.count, 1)) * 100)
+            + "  [" + way.map { String(format: "%.0f", $0.y) }.joined(separator: " ") + "]"
+    }
+    @objc func tick(_ link: CADisplayLink) { step?(); let now = CACurrentMediaTime(); if let place { places.append((now, place())); work.append(Self.worked) }; gaps.append((last - began, now - last)); last = now }
     var told: String {
         let slow = gaps.filter { $0.long > 0.022 }
         return "\(gaps.count) pictures, worst \(Int((gaps.map(\.long).max() ?? 0) * 1000)) ms, late: " + slow.map { "\(Int($0.long * 1000)) ms at \(Int($0.at * 1000))" }.joined(separator: ", ")

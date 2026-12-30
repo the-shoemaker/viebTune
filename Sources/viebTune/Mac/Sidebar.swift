@@ -41,23 +41,29 @@ struct SideLabel: View {
     let title: String, symbol: String
     /// Its picture takes the place of the symbol: artists are round, and a collection has more covers behind the first.
     var item: Item?
-    init(_ title: String, _ symbol: String, item: Item? = nil) { self.title = title; self.symbol = symbol; self.item = item }
+    /// What it is, small below the title.
+    var kind: String?
+    init(_ title: String, _ symbol: String, item: Item? = nil, kind: String? = nil) { self.title = title; self.symbol = symbol; self.item = item; self.kind = kind }
     var body: some View {
         HStack(spacing: 9) {
             if let item, let cover = item.thumb {
-                let isMany = item.kind == .collection
-                Artwork(path: cover, pixels: 96, shape: item.kind == .artist ? .circle : .rounded(5), symbol: symbol).frame(width: isMany ? 20 : 22, height: isMany ? 20 : 22)
+                let isMany = item.kind == .collection, side: CGFloat = (kind == nil ? 22 : 26) - (isMany ? 2 : 0)
+                Artwork(path: cover, pixels: 96, shape: item.kind == .artist ? .circle : .rounded(5), symbol: symbol).frame(width: side, height: side)
                     .background(alignment: .top) {
                         if isMany {
-                            RoundedRectangle(cornerRadius: 3).fill(.primary.opacity(0.25)).frame(width: 12, height: 8).offset(y: -4)
-                            RoundedRectangle(cornerRadius: 4).fill(.primary.opacity(0.5)).frame(width: 16, height: 8).offset(y: -2)
+                            RoundedRectangle(cornerRadius: 3).fill(.primary.opacity(0.25)).frame(width: side - 8, height: 8).offset(y: -4)
+                            RoundedRectangle(cornerRadius: 4).fill(.primary.opacity(0.5)).frame(width: side - 4, height: 8).offset(y: -2)
                         }
                     }
                     .offset(y: isMany ? 1.5 : 0)
-                    .frame(width: 22).padding(.horizontal, -1)
+                    // Two lines get a larger picture. It reaches out a little, and the titles still start where all the others do.
+                    .offset(x: kind == nil ? 0 : 2).frame(width: 22, alignment: .trailing).padding(.horizontal, -1)
             }
             else { Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 20) }
-            Text(title).lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).lineLimit(1)
+                if let kind { Text(kind).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1) }
+            }
         }
     }
 }
@@ -120,7 +126,7 @@ struct Sidebar: View {
         .background { SidebarMaterial().ignoresSafeArea() }
         .searchable(text: $nav.search, placement: .sidebar, prompt: "Search")
         .searchFocused($searching)
-        .background { QuietSearchField(isFocused: searching) }
+        .background { QuietSearchField(isFocused: searching, calls: nav.searchCalls) }
         .safeAreaInset(edge: .bottom, spacing: 0) { settings }
         .onChange(of: [store.albums?.count, store.artists?.count, store.collections?.count], initial: true) { layout.freshen() }
     }
@@ -153,7 +159,25 @@ struct Sidebar: View {
 /// The system's search field with a fine neutral outline while you type, instead of the thick blue ring.
 private struct QuietSearchField: NSViewRepresentable {
     let isFocused: Bool
+    /// Another one than before: it should get the keyboard.
+    let calls: Int
     final class Finder: NSView {
+        var calls: Int?
+        private var tries: Task<Void, Never>?
+        /// The sidebar may only just be sliding open, or the big player closing.
+        func focus() {
+            tries?.cancel()
+            tries = Task { [weak self] in
+                for _ in 0..<15 {
+                    guard let self, !Task.isCancelled else { return }
+                    if let field, let window = field.window {
+                        if let editor = window.firstResponder as? NSTextView, editor.delegate === field { return }
+                        window.makeFirstResponder(field)
+                    }
+                    try? await Task.sleep(for: .milliseconds(40))
+                }
+            }
+        }
         var isFocused = false { didSet { apply() } }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -187,7 +211,11 @@ private struct QuietSearchField: NSViewRepresentable {
         override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); apply() }
     }
     func makeNSView(context: Context) -> Finder { Finder() }
-    func updateNSView(_ view: Finder, context: Context) { view.isFocused = isFocused }
+    func updateNSView(_ view: Finder, context: Context) {
+        view.isFocused = isFocused
+        if let before = view.calls, before != calls { view.focus() }
+        view.calls = calls
+    }
 }
 
 /// Closes and opens its part, like in the Finder.
@@ -228,7 +256,9 @@ private struct SidebarRows: View {
     @State private var over: String?
     private var nav: Navigator { .shared }
     private var layout: SidebarLayout { .shared }
-    private var step: CGFloat { Self.height + 1 }
+    /// What you've pinned says below its title what it is.
+    private var height: CGFloat { part == .pinned ? 40 : Self.height }
+    private var step: CGFloat { height + 1 }
 
     private func top(_ i: Int, _ id: String) -> CGFloat {
         guard let drag else { return CGFloat(i) * step }
@@ -244,31 +274,33 @@ private struct SidebarRows: View {
                 let up = drag?.id == entry.id, out = up && drag?.out == true
                 let chosen = nav.search.isEmpty && nav.section == entry.route
                 HStack(spacing: 0) {
-                    SideLabel(entry.title, entry.symbol, item: entry.playlist ?? entry.pin)
+                    SideLabel(entry.title, entry.symbol, item: entry.playlist ?? entry.pin, kind: entry.pin?.kind.title)
                     Spacer(minLength: 4)
                     if entry.id == "downloaded", Downloads.shared.isBusy { DownloadBadge() }
+                    if !out, let song = entry.song, Player.shared.track?.ratingKey == song.ratingKey { SoundBars(playing: Player.shared.isPlaying && !Player.shared.isWaiting).frame(width: 14, height: 13).transition(.opacity) }
                     if out { Image(systemName: "minus.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary).transition(.scale.combined(with: .opacity)) }
                 }
                 .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
                 .background(.primary.opacity(over == entry.id ? 0.2 : up ? 0.14 : chosen ? 0.1 : 0), in: .rect(cornerRadius: 8, style: .continuous))
                 .contentShape(Rectangle())
-                .onTapGesture { nav.choose(entry.route) }
+                .onTapGesture { layout.press(entry) }
                 .gesture(sorting(entry, i))
                 .contextMenu {
+                    if let song = entry.song { Button("Play", systemImage: "play") { Player.shared.play([song], startingAt: 0) } }
                     if let item = entry.playlist ?? entry.pin { ItemMenu(item: item); Divider() }
                     if entry.pin == nil { Button("Remove from Sidebar", systemImage: "minus.circle") { layout.show(entry.id, false) } }
                     Button("Customize Sidebar…", systemImage: "sidebar.left", action: customize)
                 }
                 .modifier(TakesSongs(playlist: entry.playlist, drop: drop) { over = $0 ? entry.id : over == entry.id ? nil : over })
-                .opacity(out ? 0.45 : 1).scaleEffect(out ? 0.94 : 1)
+                .opacity(out ? 0.45 : entry.song.map(Player.shared.isAvailable) ?? true ? 1 : 0.35).scaleEffect(out ? 0.94 : 1)
                 .offset(y: top(i, entry.id))
                 .zIndex(up ? 1 : 0)
                 .animation(up ? nil : .spring(response: 0.3, dampingFraction: 0.84), value: top(i, entry.id))
                 .transition(.opacity)
-                .help(entry.pin.map { [$0.kind.title, $0.kind == .album ? $0.artistName : ""].filter { !$0.isEmpty }.joined(separator: " • ") } ?? "")
+                .help(entry.pin.map { [$0.kind.title, [.album, .track].contains($0.kind) ? $0.artistName : ""].filter { !$0.isEmpty }.joined(separator: " • ") } ?? "")
                 .accessibilityElement(children: .combine).accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
-                .accessibilityAction { nav.choose(entry.route) }
+                .accessibilityAction { layout.press(entry) }
                 .accessibilityAction(named: "Move Up") { if i > 0 { layout.move(entry.id, to: i - 1, in: part) } }
                 .accessibilityAction(named: "Move Down") { if i < entries.count - 1 { layout.move(entry.id, to: i + 1, in: part) } }
             }
@@ -330,10 +362,10 @@ struct SidebarPage: View {
             ForEach(SidebarLayout.Part.allCases) { part in
                 let all = layout.all(part)
                 if part == .pinned {
-                    PartCard(part.title, note: "Albums, artists and collections you want close by: choose Pin to Sidebar in their menu.", icons: true) {
+                    PartCard(part.title, note: "Albums, artists, songs and collections you want close by: choose Pin to Sidebar in their menu. Pressing a song plays it.", icons: true) {
                         ForEach(all) { entry in
                             HStack {
-                                SideLabel(entry.title, entry.symbol, item: entry.pin)
+                                SideLabel(entry.title, entry.symbol, item: entry.pin, kind: entry.pin?.kind.title)
                                 Spacer(minLength: 8)
                                 Button { if let pin = entry.pin { layout.pin(pin, false) } } label: { Image(systemName: "minus.circle").foregroundStyle(.secondary).contentShape(Rectangle()) }
                                     .buttonStyle(.plain).help("Remove from Sidebar").accessibilityLabel("Remove from Sidebar")

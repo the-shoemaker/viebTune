@@ -38,6 +38,7 @@ struct PageView: View {
             } }.background(alignment: .top) { TopWash(strength: 0.8) { TileGlow(hue: TileCovers.of(kind, library: library).look(tag, isArtist: kind.isArtist).hue) } }
         case .covers(let title, let items, let sort):
             GridPage(title: title, items: items, kind: items.first?.kind ?? .album, sort: sort).id(title)
+        case .song(_, let album): if let album { AlbumPage(id: album, client: client).id(album) }
         case .songs(let title, let items): SongsPage(title: title, items: items).id(title)
         case .folder(let id, let title):
             Findable(prompt: say("Find in Folder")) { Loading(id: route) { try await client.folder(library, parent: id) } content: { FolderPage(route: route, title: title, items: $0) } }
@@ -241,6 +242,7 @@ struct AlbumPage: View {
                 .pagePadding()
                 .animation(.smooth(duration: 0.35), value: find.isEmpty)
             }
+            .modifier(LeadsToSong(album: id, tracks: tracks.found(by: find, known: [album?.title, album?.artistName]), find: $find))
             .background(alignment: .top) { if known == nil { CoverWash(path: album?.thumb) } }
         }
         .background(alignment: .top) { if let known { CoverWash(path: known) } }
@@ -530,7 +532,7 @@ struct ArtistPage: View {
                         .transition(.opacity)
                     }
                 }
-                .padding(.bottom, 28)
+                .pageEnd()
                 .transition(.opacity)
                 }
                 }
@@ -915,7 +917,7 @@ struct SearchPage: View {
                 if lidarrAt == results.count { RequestShelf(text: text, alone: results.isEmpty) }
             }
             .padding(.top, pageTopRoom)
-            .padding(.bottom, 28).holdsPlace()
+            .pageEnd().holdsPlace()
         }
         #if os(iOS)
         .scrollDismissesKeyboard(.immediately)

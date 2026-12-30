@@ -7,6 +7,20 @@ final class ChoosingTests: AppTest {
     private func button(_ name: String) -> XCUIElement { app.buttons[name].firstMatch }
     private var count: String { app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'song' OR label ENDSWITH 'songs'")).allElementsBoundByIndex.map(\.label).joined(separator: " | ") }
 
+    /// From the big player to the song in its album, and to another one while the album is open. Needs an album longer than the screen: mock-plex.py --songs 16.
+    func testSongWay() {
+        open("album:200"); XCTAssert(row("Lanterns Out").waitForExistence(timeout: 20)); pause(2)
+        drag(from: (0.5, 0.7), to: (0.5, 0.2)); pause(1); row("Undertow").tap(); pause(1.5)
+        app.buttons.matching(identifier: "BackButton").firstMatch.tap(); pause(1.5); picture("home")
+        for title in ["first", "again"] {
+            app.descendants(matching: .any)["small player"].firstMatch.tap(); pause(1.5); picture("player \(title)")
+            at(0.35, 0.584).tap()
+            pause(1.7); picture("song \(title)"); pause(2); picture("afterwards \(title)")
+            XCTAssert(row("Undertow").exists && row("Undertow").isHittable, "the song is in sight")
+            if title == "first" { drag(from: (0.5, 0.3), to: (0.5, 0.8)); pause(1) }
+        }
+    }
+
     func testChoosing() {
         open("album:200 play"); XCTAssert(row("Lanterns Out").waitForExistence(timeout: 20)); pause(3)
         drag(from: (0.5, 0.65), to: (0.5, 0.25)); pause(1)

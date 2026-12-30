@@ -101,6 +101,13 @@ struct PlayerCommands: Commands {
     private var back: Int { Extras.shared.skipBack > 0 ? Extras.shared.skipBack : 10 }
     private var ahead: Int { Extras.shared.skipAhead > 0 ? Extras.shared.skipAhead : 10 }
 
+    /// Brings the window with the music to the front. While a dialog is open in it, nothing happens behind that.
+    private func inMain(_ run: () -> Void) {
+        guard LibraryStore.shared.isOpen, NSApp.keyWindow?.sheetParent == nil, NSApp.keyWindow?.attachedSheet == nil else { return }
+        openWindow(id: "main")
+        run()
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
             Button("About \(AppInfo.name)") { SettingsWindow.show("about") }
@@ -111,6 +118,18 @@ struct PlayerCommands: Commands {
         CommandGroup(replacing: .appSettings) { Button("Settings…") { SettingsWindow.show() }.keyboardShortcut(",") }
         CommandGroup(replacing: .newItem) {
             Button("New Playlist…") { openWindow(id: "main"); nav.prompt = .newPlaylist([]) }.keyboardShortcut("n").disabled(!LibraryStore.shared.canEdit)
+        }
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button("Find") { inMain { nav.searchHere() } }.keyboardShortcut("f")
+            Button("Search Everything") { inMain { nav.searchEverything() } }.keyboardShortcut("f", modifiers: [.command, .shift])
+        }
+        CommandMenu("Go") {
+            Button("Back") { nav.back() }.keyboardShortcut("[")
+            Divider()
+            ForEach(Array(SidebarLayout.shared.numbered.enumerated()), id: \.element.id) { i, entry in
+                Button(entry.title) { inMain { if nav.info != nil { nav.hideInfo() }; SidebarLayout.shared.press(entry) } }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+            }
         }
         CommandMenu("Controls") {
             Button(player.isPlaying ? "Pause" : "Play") { player.toggle() }.keyboardShortcut("p")
@@ -132,8 +151,7 @@ struct PlayerCommands: Commands {
         CommandGroup(after: .sidebar) {
             Button("Lyrics") { nav.toggleLyrics() }.keyboardShortcut("l")
             Button("Queue") { nav.toggleQueue() }.keyboardShortcut("u", modifiers: [.command, .option])
-            Button("Full Player") { nav.showStage(!nav.stage) }.keyboardShortcut("f", modifiers: [.command, .shift])
-            Button("Back") { nav.back() }.keyboardShortcut("[")
+            Button("Full Player") { nav.showStage(!nav.stage) }.keyboardShortcut("f", modifiers: [.command, .option])
             Button("Reload Library") { Task { await LibraryStore.shared.loadAgain() } }.keyboardShortcut("r", modifiers: [.command, .shift])
             Divider()
         }

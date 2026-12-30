@@ -33,6 +33,38 @@ struct Release: Identifiable {
     #endif
 
     private static let every = [
+        Release(version: "1.9.3", day: (2026, 12, 30), time: (14, 33), headline: "Smoother pages", groups: [
+            .init(kind: .better, notes: [
+                "Pages open more smoothly on the Mac, and scrolling is smooth right away. Until now, the app stayed busy with the movement for another half second after it looked finished.",
+                "Chosen songs that stand next to each other on the Mac are one smooth block now, instead of a stack of separate boxes.",
+            ]),
+        ]),
+        Release(version: "1.9.2", day: (2026, 12, 30), time: (13, 26), headline: "Straight to the song", groups: [
+            .init(kind: .better, notes: [
+                "Going to the album of a song now leads to the song itself: it moves softly to the middle and lights up for a moment.",
+                "Choosing several songs on the Mac with ⌘ or ⇧ now leads straight into Select: the numbers fade into check marks, and a click is enough for each further song. Escape ends it.",
+                "What you’ve pinned to the sidebar says below its name whether it’s an album, an artist, a song or a collection.",
+            ]),
+        ]),
+        Release(version: "1.9.1", day: (2026, 12, 30), time: (12, 17), headline: "Both ways", groups: [
+            .init(kind: .better, notes: [
+                "While you choose songs on the Mac, a click with ⇧ also takes out: click one song, then another chosen one with ⇧, and everything between them is out again. If the second one wasn’t chosen, they’re all added.",
+            ]),
+        ]),
+        Release(version: "1.9.0", day: (2026, 12, 30), time: (11, 45), headline: "Closer at hand", groups: [
+            .init(kind: .new, notes: [
+                "Songs can be pinned to the sidebar too, on the Mac and the iPad. Press one there and it plays. On the iPad, its album opens too.",
+                "Select is in the menu of every song on the Mac as well. After that, a click is enough for each further song.",
+                "⌘1 to ⌘9 lead to the first entries of the sidebar, in the order you gave them.",
+                "⇧⌘F searches your whole library from anywhere. ⌘F looks on the page you’re on, and everywhere if that page has no search of its own. The full player is now on ⌥⌘F.",
+            ]),
+            .init(kind: .better, notes: [
+                "What you find with the search in the settings opens right at its row, without jumping there afterwards. The row lights up once the page stands still.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "Clicking a song on the Mac no longer pushes down what comes below the list.",
+            ]),
+        ]),
         Release(version: "1.8.0", day: (2026, 12, 30), time: (1, 53), headline: "Know your songs", groups: [
             .init(kind: .new, notes: [
                 "A player in the menu bar of the Mac, with the cover, the timeline, the volume and what comes next. Switch it on under General in the settings.",

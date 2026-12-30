@@ -151,10 +151,10 @@ def library():
     counter = 0
     for i, (title, artist, year, genre) in enumerate(ALBUMS):
         key, parent = str(200 + i if i < 100 else 600000 + i), artists[artist]
-        albums.append(dict(ratingKey=key, key=f"/library/metadata/{key}/children", type="album", title=title, parentTitle=artist, parentRatingKey=parent["ratingKey"], thumb=f"/cover/{i % 60}",
-                           year=year, originallyAvailableAt=f"{year}-03-0{i % 9 + 1}", addedAt=1700000000 + i * 86400, userRating=[10, None, 8, 6][i % 4], leafCount=6, viewCount=[130, 1, 47, 1204][i % 4], Genre=[dict(tag=genre)] + ([dict(tag="Live")] if i % 3 == 0 else []),
+        albums.append(dict(ratingKey=key, key=f"/library/metadata/{key}/children", type="album", title=title, summary=f"{title} was recorded in an old boat house, mostly at night.", parentTitle=artist, parentRatingKey=parent["ratingKey"], thumb=f"/cover/{i % 60}",
+                           year=year, originallyAvailableAt=f"{year}-03-0{i % 9 + 1}", addedAt=1700000000 + i * 86400, userRating=[10, None, 8, 6][i % 4], leafCount=PER_ALBUM, viewCount=[130, 1, 47, 1204][i % 4], Genre=[dict(tag=genre)] + ([dict(tag="Live")] if i % 3 == 0 else []),
                            **({"lastViewedAt": 1760000000 - i * 5000} if i % 2 == 0 else {})))
-        for j in range(6):
+        for j in range(PER_ALBUM):
             t, f = str(1000 + counter if counter < 1000 else 700000 + counter), files[counter % len(files)]
             # The first song has lyrics: scripts/dev/neon-tides.lrc
             name = "Neon Tides" if counter == 0 else f"{SONGS[(i + j) % len(SONGS)]} ({f[0]})"
@@ -402,15 +402,19 @@ class State:
         self.collections = {"900": dict(title="Late Nights", subtype="album", items=[a["ratingKey"] for a in albums[:4]])}
 
 
+PER_ALBUM = 6
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=32499)
     ap.add_argument("--chaos", action="store_true")
     ap.add_argument("--slow", type=int, default=0)
     ap.add_argument("--big", type=int, default=0, help="this many albums in all, to see how a large library behaves")
+    ap.add_argument("--songs", type=int, default=6, help="songs in every album")
     ap.add_argument("--log", action="store_true", help="every request")
     ap.add_argument("--demo", action="store_true", help="invented albums with real pictures, for screenshots")
     ARGS = args = ap.parse_args()
+    PER_ALBUM = args.songs
     # Made-up albums by made-up artists, about seven each, after the real twelve.
     words = ["Amber", "Static", "Harbour", "Echo", "Velvet", "Paper", "Glass", "Copper", "Signal", "Orbit", "Tide", "Atlas", "Field", "Moon", "Radio", "Season"]
     genres = sorted({a[3] for a in ALBUMS})

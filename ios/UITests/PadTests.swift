@@ -56,6 +56,38 @@ final class PadTests: AppTest {
         picture("timeline")
     }
 
+    /// A song in the sidebar plays when it's pressed, and its album is there, also after taking it out again. Then the keys for the sidebar and the search.
+    func testPinnedSong() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "only on an iPad")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        open("album:200"); pause(5); picture("album")
+        let song = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Signal Fires'")).firstMatch
+        XCTAssert(song.waitForExistence(timeout: 10))
+        /// Presses it in the song's menu, if it's there.
+        func choose(_ title: String) -> Bool {
+            // The one in the album, not in the sidebar or the player.
+            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Signal Fires'")).allElementsBoundByIndex.max { $0.frame.width < $1.frame.width }
+            row?.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1); pause(1); picture("menu for \(title)")
+            let item = app.buttons[title].firstMatch
+            for _ in 0..<3 where !item.exists || !item.isHittable { app.swipeUp(velocity: .slow); pause(0.5) }
+            guard item.exists, item.isHittable else { at(0.95, 0.95).tap(); pause(1); return false }
+            item.tap(); pause(1.5); return true
+        }
+        // Left over from a run that broke off.
+        if !choose("Pin to Sidebar") { XCTAssert(choose("Remove from Sidebar")); XCTAssert(choose("Pin to Sidebar"), "can be pinned") }
+        picture("pinned")
+        let entry = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Signal Fires'")).allElementsBoundByIndex.filter { $0.frame.width > 60 }.min { $0.frame.minX < $1.frame.minX }
+        XCTAssertNotNil(entry, "in the sidebar"); entry?.tap(); pause(2.5); picture("pressed")
+        XCTAssert(bar.label.contains("Signal Fires"), "it plays: \(bar.label)")
+        XCTAssert(app.buttons["Shuffle"].firstMatch.exists, "its album is there")
+        XCTAssert(choose("Remove from Sidebar"), "and taken out again"); picture("taken out"); XCTAssert(app.buttons["Shuffle"].firstMatch.exists, "still its album")
+        app.typeKey("2", modifierFlags: .command); pause(1.5); picture("command 2")
+        app.typeKey("f", modifierFlags: [.command, .shift]); pause(1.5); picture("shift command f"); XCTAssert(app.keyboards.firstMatch.exists, "the cursor is in the field")
+        app.typeKey("1", modifierFlags: .command); pause(1.5); picture("command 1")
+        app.typeKey("f", modifierFlags: [.command, .option]); pause(1.5); picture("option command f"); XCTAssert(isOpen, "the full player")
+        app.typeKey("f", modifierFlags: .command); pause(1.5); picture("command f in the player"); XCTAssertFalse(isOpen, "the search instead")
+    }
+
     /// From one direction to the other: the page and the song stay.
     func testTurning() throws {
         try begin(.landscapeLeft)

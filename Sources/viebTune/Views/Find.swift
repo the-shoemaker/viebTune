@@ -76,6 +76,8 @@ private struct FindButton: View {
     }
 
     private func open() {
+        // ⌘F with the player over the page.
+        if Navigator.shared.stage { return Navigator.shared.searchEverything() }
         Haptics.tap()
         withTransaction(Transaction(animation: nil)) { room = true }
         withAnimation(.smooth(duration: 0.3)) { isOpen = true }
@@ -117,12 +119,12 @@ struct FindField: View {
         HStack(spacing: 6) {
             Button(action: open) { Image(systemName: "magnifyingglass").font(.scaled(size: isOpen ? 13 : 16, weight: .medium)).frame(width: isOpen ? nil : side, height: side).contentShape(Rectangle()) }
                 .buttonStyle(.plain).foregroundStyle(isOpen ? .secondary : .primary)
-                .keyboardShortcut("f").help("\(finder.prompt) (⌘F)").accessibilityLabel(finder.prompt)
+                .help("\(finder.prompt) (⌘F)").accessibilityLabel(finder.prompt)
             if isOpen {
                 TextField(finder.prompt, text: finder.text).textFieldStyle(.plain).focused($focused).autocorrectionDisabled()
                     .onAppear { focused = true }
                     #if os(macOS)
-                    .background { TakesFocus() }
+                    .background { TakesFocus(calls: Navigator.shared.findCalls) }
                     // Esc empties it and stays in it. Once it's empty, Esc leaves it, and it makes itself small again.
                     .onExitCommand { if finder.text.wrappedValue.isEmpty { close() } else { finder.text.wrappedValue = "" } }
                     #else
@@ -135,6 +137,11 @@ struct FindField: View {
         .padding(.horizontal, isOpen ? 10 : 0)
         .frame(width: isOpen ? width : side)
         .onAppear { if AppInfo.isDemo, let text = AppInfo.env["VIEBTUNE_FIND"] { isOpen = true; finder.text.wrappedValue = text } }
+        #if os(macOS)
+        .onChange(of: Navigator.shared.findCalls) { open() }
+        // On to the search for everything: left empty, this one goes.
+        .onChange(of: Navigator.shared.searchCalls) { if finder.text.wrappedValue.isEmpty { withAnimation(.smooth(duration: 0.25)) { isOpen = false } } }
+        #endif
         // Left empty, it makes itself small again.
         .onChange(of: focused) { _, now in if !now, finder.text.wrappedValue.isEmpty { withAnimation(.smooth(duration: 0.25)) { isOpen = false } } }
     }
@@ -189,11 +196,17 @@ import AppKit
 
 /// In the title bar SwiftUI often doesn't move the cursor into a field that has only just appeared. This asks the window itself, until it's there.
 private struct TakesFocus: NSViewRepresentable {
+    /// Another one than before: it's open already and should get the keyboard back.
+    let calls: Int
     final class Probe: NSView {
+        var calls: Int?
         private var tries: Task<Void, Never>?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            focus()
+        }
+        func focus() {
             tries?.cancel()
             guard window != nil else { return }
             tries = Task { [weak self] in
@@ -220,6 +233,9 @@ private struct TakesFocus: NSViewRepresentable {
         }
     }
     func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) {}
+    func updateNSView(_ view: Probe, context: Context) {
+        if let before = view.calls, before != calls { view.focus() }
+        view.calls = calls
+    }
 }
 #endif

@@ -68,7 +68,7 @@ When the queue runs out, Autoplay continues with the artist's next album or with
 - Drag songs into the queue, onto playlists and up and down in both.
 - Select several songs at once, to queue them, download them or put them in a playlist.
 - Give a playlist a picture of your own.
-- Pin albums, artists and collections to the sidebar.
+- Pin albums, artists, songs and collections to the sidebar, and get to them with ⌘1 to ⌘9.
 - Choose the shelves on Home yourself: what's in them, how it's sorted and how many covers they show.
 - Rate songs and albums with stars. The rating is saved on your server.
 - Filter albums, artists, songs and playlists by genre, decade, rating or quality, or by rules of your own, like everything you haven't played in the last year. Save the filters you like.

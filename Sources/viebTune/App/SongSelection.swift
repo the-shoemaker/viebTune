@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Several songs of a list, chosen to do something with all of them. On the Mac with a click, ⌘ and ⇧, on touch screens with two fingers across the list, or after Select in a song's menu.
+/// Several songs of a list, chosen to do something with all of them. On the Mac with a click, ⌘ and ⇧, on touch screens with two fingers across the list, and everywhere after Select in a song's menu.
 @MainActor @Observable
 final class SongSelection {
     static let shared = SongSelection()
@@ -17,12 +17,15 @@ final class SongSelection {
     var songs: [Item] { all.filter { ids.contains($0.id) }.map(\.item) }
     var hasAll: Bool { ids.count == all.count }
     func has(_ id: String, in list: UUID) -> Bool { self.list == list && ids.contains(id) }
-    /// Touch screens: a tap chooses instead of playing.
-    func isChoosing(in list: UUID) -> Bool { self.list == list }
+    /// After Select: a press chooses or takes out, and doesn't play. On the Mac, a click without it only marks the song, as in any list, until ⌘ or ⇧ make it several.
+    private(set) var isOn = false
+    func isChoosing(in list: UUID) -> Bool { isOn && self.list == list }
+    /// A song that was only clicked needs no bar.
+    var showsBar: Bool { isOn }
 
     func begin(_ id: String, in list: UUID, of all: [Song], playlist: Item?) {
         Haptics.tick()
-        self.list = list; self.all = all; self.playlist = playlist; ids = [id]; anchor = id
+        self.list = list; self.all = all; self.playlist = playlist; ids = [id]; anchor = id; isOn = true
     }
     func toggle(_ id: String) {
         Haptics.tick()
@@ -30,7 +33,7 @@ final class SongSelection {
         if ids.isEmpty { clear() }
     }
     func chooseAll() { Haptics.tick(); ids = Set(all.map(\.id)) }
-    func clear() { guard list != nil else { return }; list = nil; all = []; ids = []; playlist = nil; anchor = nil
+    func clear() { guard list != nil else { return }; list = nil; all = []; ids = []; playlist = nil; anchor = nil; isOn = false
         #if os(iOS)
         sweep = nil
         #endif
@@ -64,12 +67,21 @@ final class SongSelection {
     }
 
     #if os(macOS)
-    /// As in any Mac list.
-    func click(_ id: String, in list: UUID, of all: [Song], playlist: Item?) {
-        let keys = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
-        guard self.list == list, keys.contains(.shift) || keys.contains(.command) else { self.list = list; self.all = all; self.playlist = playlist; ids = [id]; anchor = id; return }
+    /// As in any Mac list, and as soon as several are chosen, it's as after Select: a click is enough to add a song or take it out, and with ⇧ all between it and the one before follow: chosen if it wasn't yet, taken out if it was.
+    func click(_ id: String, in list: UUID, of all: [Song], playlist: Item?, keys: NSEvent.ModifierFlags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags) {
+        if isChoosing(in: list) {
+            guard keys.contains(.shift), let a = all.firstIndex(where: { $0.id == anchor }), let b = all.firstIndex(where: { $0.id == id }), a != b else { return toggle(id) }
+            let between = all[min(a, b)...max(a, b)].map(\.id)
+            if ids.contains(id) { ids.subtract(between) } else { ids.formUnion(between) }
+            Haptics.tick(); anchor = id
+            if ids.isEmpty { clear() }
+            return
+        }
+        guard self.list == list, keys.contains(.shift) || keys.contains(.command) else { isOn = false; self.list = list; self.all = all; self.playlist = playlist; ids = [id]; anchor = id; return }
         if keys.contains(.shift), let a = all.firstIndex(where: { $0.id == anchor }), let b = all.firstIndex(where: { $0.id == id }) { ids = Set(all[min(a, b)...max(a, b)].map(\.id)) }
-        else { ids.formSymmetricDifference([id]); anchor = id; if ids.isEmpty { clear() } }
+        else { ids.formSymmetricDifference([id]) }
+        anchor = id
+        if ids.isEmpty { clear() } else if ids.count > 1 { Haptics.tick(); isOn = true }
     }
     #endif
 
@@ -81,7 +93,12 @@ final class SongSelection {
 struct SongPick {
     let list: UUID, id: String
     let playlist: Item?
+    /// The rows right above and below it, if nothing stands between them.
+    var above: String?, below: String?
     let all: () -> [SongSelection.Song]
+    /// Chosen rows next to each other look like one piece.
+    @MainActor var joinsAbove: Bool { above.map { SongSelection.shared.has($0, in: list) } ?? false }
+    @MainActor var joinsBelow: Bool { below.map { SongSelection.shared.has($0, in: list) } ?? false }
     @MainActor var isOn: Bool { SongSelection.shared.has(id, in: list) }
     @MainActor var isChoosing: Bool { SongSelection.shared.isChoosing(in: list) }
     /// The menu is for all of them then.
@@ -113,12 +130,10 @@ struct SelectionBar: View {
     private var chosen: SongSelection { .shared }
     private var nav: Navigator { .shared }
     private var count: Int { chosen.ids.count }
+    private var shows: Bool { chosen.showsBar && !nav.stage }
     #if os(macOS)
-    // One song is only a click. The bar is for several.
-    private var shows: Bool { count > 1 && !nav.stage }
     private let size: CGFloat = 30, symbol: CGFloat = 14
     #else
-    private var shows: Bool { count > 0 && !nav.stage }
     private let size: CGFloat = 42, symbol: CGFloat = 17
     #endif
 

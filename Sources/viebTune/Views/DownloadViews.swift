@@ -223,7 +223,7 @@ struct DownloadedPage: View {
                             .padding(.horizontal, pageMargin)
                         }
                     }
-                    .padding(.top, pageTopRoom).padding(.bottom, 28).holdsPlace()
+                    .padding(.top, pageTopRoom).pageEnd().holdsPlace()
                 }
             }
         }

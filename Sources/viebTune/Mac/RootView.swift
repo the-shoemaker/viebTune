@@ -38,13 +38,15 @@ private struct Detail: View {
     @State private var width: CGFloat = 900
     private var nav: Navigator { .shared }
 
+    /// From one page to the next. A spring looks finished as soon, but goes on for another half second by less than a pixel, and all of that time
+    /// the window is too busy to scroll smoothly. For the same reason only the page on top slides: the one behind just fades.
+    private static let turning = Animation.timingCurve(0.2, 0.1, 0.15, 1, duration: 0.4)
     private struct Room: Equatable { let page: Bool, stage: Bool }
     private struct Opened: Identifiable { let id: String; let route: Route? }
     /// Pages you came through stay alive behind the current one, with their scroll position.
     private var pages: [Opened] {
-        let query = nav.search.trimmingCharacters(in: .whitespaces)
-        let first = query.isEmpty ? Opened(id: "0 \((nav.section ?? .home).hashValue)", route: nav.section ?? .home) : Opened(id: "search", route: nil)
-        return [first] + nav.path.enumerated().map { Opened(id: "\($0 + 1) \($1.hashValue)", route: $1) }
+        let isSearch = !nav.search.trimmingCharacters(in: .whitespaces).isEmpty
+        return zip(nav.pageIDs, [isSearch ? nil : nav.section ?? .home] + nav.path.map(Optional.some)).map { Opened(id: $0, route: $1) }
     }
 
     @ViewBuilder private func page(_ route: Route?) -> some View {
@@ -67,14 +69,13 @@ private struct Detail: View {
                         .environment(\.isInFront, isTop && !stage)
                         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                         .opacity(isTop ? 1 : 0)
-                        .modifier(Slide(x: isTop ? 0 : -shift).ignoredByLayout())
                         .overlay { SwipeBackShade(isTop: isTop) }
                         .allowsHitTesting(isTop && !stage)
                         .accessibilityHidden(!isTop)
                         .transition(.opacity.combined(with: .modifier(active: Slide(x: i == 0 ? 0 : shift).ignoredByLayout(), identity: Slide(x: 0).ignoredByLayout())))
                 }
             }
-            .animation(.smooth(duration: 0.36), value: pages.map(\.id))
+            .animation(Self.turning, value: pages.map(\.id))
             .contentShape(BesideSidebar())
             .overlay { CoverFlightLayer() }
             .overlay(alignment: .leading) { SwipeBackSign() }
@@ -203,9 +204,7 @@ private struct Slide: GeometryEffect {
     var x: CGFloat
     var animatableData: CGFloat { get { x } set { x = newValue } }
     func effectValue(size: CGSize) -> ProjectionTransform {
-        // A page behind comes from the left. Its right edge stays where it is, or what's under it would show there as a strip.
-        let scale = x < 0 && size.width > 0 ? 1 - x / size.width : 1
-        return ProjectionTransform(CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: x, ty: 0))
+        ProjectionTransform(CGAffineTransform(translationX: x, y: 0))
     }
 }
 
@@ -236,7 +235,8 @@ private struct BackButton: View {
         .opacity(shown ? 1 : 0)
         .scaleEffect(shown ? 1 : 0.6)
         .offset(x: shown ? 0 : 10)
-        .animation(.spring(response: 0.34, dampingFraction: 0.8), value: shown)
+        // Not a spring: every picture of it has the toolbar laid out anew, long after anyone could see it move.
+        .animation(.timingCurve(0.2, 0.1, 0.15, 1, duration: 0.36), value: shown)
         .disabled(!shown)
         .accessibilityHidden(!shown)
         .help("Back (⌘[)")

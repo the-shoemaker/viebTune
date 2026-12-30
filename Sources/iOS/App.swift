@@ -119,7 +119,9 @@ private struct Tabs: View {
     }
 
     private var tabs: some View {
-        TabView(selection: Binding(get: { nav.place.route != nil && !isRoomy ? .library : nav.place }, set: { nav.tap($0) })) {
+        TabView(selection: Binding(get: { nav.place.route != nil && !isRoomy ? .library : nav.place }, set: { new in
+            if let entry = new.route.flatMap({ route in layout.all(.pinned).first { $0.route == route && $0.song != nil } }) { layout.press(entry) } else { nav.tap(new) }
+        })) {
             Tab("Home", systemImage: "house", value: Navigator.Place.home) { Stack(place: .home) { HomePage().swipeableRows() } }
                 .customizationID("home")
             // The sidebar has everything that's in there. An upright iPad starts with tabs at the top instead, and a button for the sidebar.
@@ -171,7 +173,7 @@ private struct SideTab: View {
     @State private var picture: UIImage?
     var body: some View {
         let item = entry.playlist ?? entry.pin
-        Label { Text(entry.title) } icon: { if let picture { Image(uiImage: picture) } else { Image(systemName: entry.symbol) } }
+        Label { Text(entry.title); if let pin = entry.pin { Text(pin.kind.title) } } icon: { if let picture { Image(uiImage: picture) } else { Image(systemName: entry.symbol) } }
             .task(id: item?.thumb) {
                 guard let path = item?.thumb, let full = await ImageLoader.shared.image(path, size: 96) else { return }
                 let side = CGSize(width: 26, height: 26), isRound = item?.kind == .artist
@@ -539,14 +541,28 @@ struct PlayerCommands: Commands {
             Divider()
             Button("Lyrics") { show(.lyrics) }.keyboardShortcut("l")
             Button("Queue") { show(.queue) }.keyboardShortcut("u", modifiers: [.command, .option])
-            Button("Full Player") { nav.showStage(!nav.stage) }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(player.track == nil)
+            Button("Full Player") { nav.showStage(!nav.stage) }.keyboardShortcut("f", modifiers: [.command, .option]).disabled(player.track == nil)
+        }
+        CommandMenu("Go") {
+            Button("Back") { nav.back() }.keyboardShortcut("[").disabled(nav.path.isEmpty)
+            Divider()
+            if SidebarLayout.shared.isThere {
+                ForEach(Array(SidebarLayout.shared.numbered.enumerated()), id: \.element.id) { i, entry in
+                    Button(entry.title) { if nav.stage { nav.showStage(false) }; SidebarLayout.shared.press(entry) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+                }
+            } else {
+                Button("Home") { go(.home) }.keyboardShortcut("1")
+                Button("Library") { go(.library) }.keyboardShortcut("2")
+                Button("Search") { go(.search) }.keyboardShortcut("3")
+            }
         }
         CommandGroup(after: .sidebar) {
-            Button("Search") { if nav.stage { nav.showStage(false) }; nav.place = .search; nav.searchCalls += 1 }.keyboardShortcut("f")
-            Button("Back") { nav.back() }.keyboardShortcut("[").disabled(nav.path.isEmpty)
+            Button("Find") { nav.searchEverything() }.keyboardShortcut("f")
+            Button("Search Everything") { nav.searchEverything() }.keyboardShortcut("f", modifiers: [.command, .shift])
             Button("Reload Library") { Task { await LibraryStore.shared.loadAgain() } }.keyboardShortcut("r", modifiers: [.command, .shift])
         }
     }
+    private func go(_ place: Navigator.Place) { if nav.stage { nav.showStage(false) }; nav.tap(place) }
     /// Opens the player with it, or closes it again.
     private func show(_ panel: SidePanel) {
         guard player.track != nil else { return }
@@ -633,6 +649,10 @@ private struct SearchTab: View {
         .searchable(text: $nav.search, placement: .navigationBarDrawer(displayMode: .always), prompt: say("Artists, albums, songs"))
         .searchFocused($typing)
         .onChange(of: nav.searchCalls) { typing = true }
+        .task {
+            // The field takes the keyboard only once it stands.
+            for _ in 0..<8 where nav.wasJustCalled && !typing { typing = true; try? await Task.sleep(for: .milliseconds(120)) }
+        }
         .onChange(of: typing || !query.isEmpty, initial: true) { _, now in nav.isSearching = now }
     }
 }

@@ -272,9 +272,9 @@ struct HomePage: View {
             #endif
             // Clear of the fade under the play bar (and the tabs on iPhone) once it's scrolled to the end, so the last thing on the page is fully there.
             #if os(macOS)
-            .padding(.bottom, 28 + 46).holdsPlace()
+            .padding(.bottom, 46).pageEnd().holdsPlace()
             #else
-            .padding(.bottom, 28 + 64).holdsPlace()
+            .padding(.bottom, 64).pageEnd().holdsPlace()
             #endif
         }
         .background(alignment: .top) { CoverWash(paths: colors, strength: 1.2) }

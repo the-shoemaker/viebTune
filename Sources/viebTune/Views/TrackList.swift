@@ -34,7 +34,7 @@ struct TrackRow: View {
 
     /// On touch screens the whole row plays; the menu leads to the artist.
     @ViewBuilder private var artist: some View {
-        if isTouch || !touched { Text(track.artistName).lineLimit(1) } else { ArtistLink(item: track) }
+        if isTouch || !touched || pick?.isChoosing == true { Text(track.artistName).lineLimit(1) } else { ArtistLink(item: track) }
     }
 
     private func clock(_ time: Date) -> some View { Text(PartDate.time(time)).font(.scaled(size: 11)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).fixedSize() }
@@ -43,13 +43,14 @@ struct TrackRow: View {
 
     var body: some View {
         let isCurrent = canBePlaying && player.track?.ratingKey == track.ratingKey
-        let isPicked = pick?.isOn == true, isChoosing = isTouch && pick?.isChoosing == true
+        let isLit = style == .album && SongAim.shared.lit == track.id
+        let isPicked = pick?.isOn == true, isChoosing = pick?.isChoosing == true, joinsBelow = pick?.joinsBelow == true
         HStack(spacing: 12) {
             ZStack {
                 // Keeps its width, so the symbols stand in the middle of where the time was.
                 if let time { clock(time).hidden() }
                 if isChoosing {
-                    Image(systemName: isPicked ? "checkmark.circle.fill" : "circle").font(.system(size: 20)).foregroundStyle(isPicked ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    Image(systemName: isPicked ? "checkmark.circle.fill" : "circle").font(.system(size: isTouch ? 20 : 16)).foregroundStyle(isPicked ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
                         .contentTransition(.symbolEffect(.replace)).fixedSize().transition(.opacity).accessibilityHidden(true)
                 } else if hovering {
                     Button { isCurrent ? player.toggle() : play() } label: {
@@ -66,6 +67,8 @@ struct TrackRow: View {
                 }
             }
             .frame(width: column, alignment: .leading).padding(.trailing, gap - 12)
+            // However it begins or ends: numbers and check marks fade into each other.
+            .animation(.smooth(duration: 0.25), value: isChoosing)
             if style == .mixed { Artwork(path: track.thumb, pixels: 96, shape: .rounded(5)).frame(width: 36, height: 36) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(track.title).fontWeight(isCurrent ? .semibold : .regular).foregroundStyle(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)).lineLimit(1)
@@ -75,7 +78,7 @@ struct TrackRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if style == .mixed, width > 620 {
-                Group { if touched { LinkText(track.albumName) { nav.open(track) } } else { Text(track.albumName).lineLimit(1) } }
+                Group { if touched, !isChoosing { LinkText(track.albumName) { nav.open(track) } } else { Text(track.albumName).lineLimit(1) } }
                     .foregroundStyle(.secondary)
                     .frame(width: width * 0.28, alignment: .leading)
             }
@@ -83,7 +86,7 @@ struct TrackRow: View {
                 let rated = LibraryStore.shared.stars(track) > 0
                 // Only built when there's something to see; most rows in a long list never need it.
                 // Its place stays free, or the columns wouldn't line up.
-                ZStack { if rated || touched { Stars(item: track, size: 10).opacity(hovering || rated ? 1 : 0) } }.frame(width: 76, alignment: .trailing)
+                ZStack { if rated || touched { Stars(item: track, size: 10).opacity(hovering || rated ? 1 : 0).allowsHitTesting(!isChoosing) } }.frame(width: 76, alignment: .trailing)
             }
             if width > 520, sortedBy != nil || Extras.shared.plays, time == nil { ColumnFact(told ?? "").font(.scaled(size: rowFont - 2)).foregroundStyle(.secondary).frame(width: 112, alignment: .trailing).transition(.opacity) }
             if width <= 520 { RatingMark(item: track, size: 12) }
@@ -105,11 +108,20 @@ struct TrackRow: View {
         .opacity(player.isAvailable(track) ? 1 : 0.35)
         .padding(.horizontal, isTouch ? 0 : 10)
         .frame(height: ((style == .mixed ? 48 : 40) + (isTouch ? 8 : 0)) * TextScale.now)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(isPicked && !isTouch ? 0.12 : hovering ? 0.07 : 0)))
-        .overlay(alignment: .bottom) { RowLine(hidden: hovering || (isPicked && !isTouch)).padding(.leading, column + gap + (style == .mixed ? 48 : 0) + rowInset).padding(.trailing, rowInset) }
+        .background { RoundedRectangle(cornerRadius: isTouch ? 12 : 8, style: .continuous).fill(.tint.opacity(isLit ? 0.24 : 0)).padding(.horizontal, isTouch ? -10 : 0).animation(isLit ? .easeInOut(duration: 0.35) : .easeInOut(duration: 0.8), value: isLit) }
+        .background {
+            let top: CGFloat = isPicked && pick?.joinsAbove == true ? 0 : 8, bottom: CGFloat = isPicked && joinsBelow ? 0 : 8
+            UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
+                .fill(.primary.opacity(isPicked && !isTouch ? 0.12 : hovering ? 0.07 : 0)).animation(.smooth(duration: 0.18), value: [isPicked, top == 0, bottom == 0])
+        }
+        // None along the edge of chosen rows either.
+        .overlay(alignment: .bottom) { RowLine(hidden: hovering || isLit || ((isPicked || joinsBelow) && !isTouch)).padding(.leading, column + gap + (style == .mixed ? 48 : 0) + rowInset).padding(.trailing, rowInset) }
         .contentShape(Rectangle())
         .pageHover { hovering = $0; if $0 { touched = true } }
-        .onTapGesture(count: isTouch ? 1 : 2) { if isChoosing { pick?.toggle() } else if !player.pressedAgain(track) { play() } }
+        .onTapGesture(count: isTouch ? 1 : 2) {
+            // On the Mac, every single click already chooses.
+            if isChoosing { if isTouch { pick?.toggle() } } else if !player.pressedAgain(track) { play() }
+        }
         #if os(macOS)
         .simultaneousGesture(TapGesture().onEnded { if let pick { SongSelection.shared.click(pick.id, in: pick.list, of: pick.all(), playlist: pick.playlist) } })
         #endif
@@ -128,9 +140,7 @@ struct TrackRow: View {
             FadeInItem(play: play)
             MixItem(song: track)
             ItemMenu(item: track, playlist: playlist)
-            #if os(iOS)
             if let pick, !pick.isChoosing { Divider(); Button("Select", systemImage: "checkmark.circle") { pick.begin() } }
-            #endif
         }
     }
 }
@@ -157,6 +167,11 @@ struct TrackList: View {
     private func id(_ i: Int) -> String { ids?[i].uuidString ?? tracks[i].id }
     private var choices: [SongSelection.Song] { tracks.indices.map { .init(id: id($0), item: tracks[$0]) } }
 
+    /// Whether the row after this one follows right below it, without the title of another disc in between.
+    private func joins(_ i: Int, _ discs: Set<Int>) -> Bool {
+        tracks.indices.contains(i) && tracks.indices.contains(i + 1) && (style != .album || discs.count < 2 || tracks[i].discNumber == tracks[i + 1].discNumber)
+    }
+
     private struct Row: Identifiable { let id: String; let index: Int }
 
     var body: some View {
@@ -172,10 +187,8 @@ struct TrackList: View {
         .measuresWidth { width = $0 }
         // The text starts where everything else on the page does, only the highlight reaches out.
         .padding(.horizontal, -rowInset)
-        // The last songs can be scrolled out from under the bar.
-        .padding(.bottom, SongSelection.shared.isChoosing(in: list) ? 60 : 0)
         .onChange(of: tracks) { SongSelection.shared.changed(list, to: choices) }
-        .onDisappear { if SongSelection.shared.isChoosing(in: list) { SongSelection.shared.clear() } }
+        .onDisappear { if SongSelection.shared.list == list { SongSelection.shared.clear() } }
     }
 
     private func rows(_ discs: Set<Int>, _ highest: Int) -> some View {
@@ -185,7 +198,7 @@ struct TrackList: View {
                     Text("Disc \(track.discNumber ?? 1)").font(.scaled(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                         .padding(.leading, rowInset).padding(.top, i == 0 ? 0 : 16).padding(.bottom, 4)
                 }
-                TrackRow(track: track, number: style == .album ? track.index ?? i + 1 : i + 1, style: style, playlist: playlist, width: width, time: times?[i], highest: highest, pick: SongPick(list: list, id: row.id, playlist: playlist, all: { choices })) {
+                TrackRow(track: track, number: style == .album ? track.index ?? i + 1 : i + 1, style: style, playlist: playlist, width: width, time: times?[i], highest: highest, pick: SongPick(list: list, id: row.id, playlist: playlist, above: joins(i - 1, discs) ? id(i - 1) : nil, below: joins(i, discs) ? id(i + 1) : nil, all: { choices })) {
                     Player.shared.play(all ?? tracks, startingAt: all?.firstIndex(of: track) ?? i, shuffled: style == .album ? false : nil, context: context, title: title ?? playlist?.title)
                 }
                 #if os(iOS)

@@ -641,12 +641,22 @@ struct PageHeading: View {
 
 extension View {
     func pagePadding() -> some View {
-        frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, pageMargin).padding(.top, pageTopRoom).padding(.bottom, 28).holdsPlace()
+        frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, pageMargin).padding(.top, pageTopRoom).pageEnd().holdsPlace()
     }
+    /// Below the last thing on a page. While songs are chosen there's more, so the last ones can be scrolled out from under the bar.
+    /// Here and not below the list itself, where it would push away what follows.
+    func pageEnd() -> some View { modifier(PageEnd()) }
     #if os(iOS)
     /// The width of a phone doesn't change.
     func holdsPlace() -> some View { self }
     #endif
+}
+
+private struct PageEnd: ViewModifier {
+    func body(content: Content) -> some View {
+        let room: CGFloat = SongSelection.shared.showsBar ? 60 : 0
+        content.animation(.smooth(duration: 0.3)) { $0.padding(.bottom, 28 + room) }
+    }
 }
 
 /// A heading that leads to everything under it.

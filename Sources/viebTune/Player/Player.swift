@@ -258,6 +258,9 @@ final class Player {
         return true
     }
 
+    /// A single song, from its place in the sidebar.
+    func press(_ song: Item) { if !pressedAgain(song) { play([song], startingAt: 0) } }
+
     /// A genre, mood or style: whatever is in it, up to an afternoon's worth.
     func play(_ tag: Tag, kind: TagKind, shuffled: Bool) { Haptics.tap(); Task { let tracks = await tagTracks(tag, kind: kind, shuffled: shuffled); if !tracks.isEmpty { begin(tracks, shuffled: shuffled, title: tag.title) } } }
     func queue(_ tag: Tag, kind: TagKind, next: Bool) { Task { let tracks = await tagTracks(tag, kind: kind, shuffled: true); if !tracks.isEmpty { next ? playNext(tracks) : addToQueue(tracks) } } }

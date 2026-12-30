@@ -73,6 +73,20 @@ final class SettingsTests: AppTest {
         XCUIDevice.shared.appearance = .light
     }
 
+    /// From a search result to a row far down its page. In the film: the page comes in already there, and lights up once it stands.
+    func testSearchWay() {
+        settings("Settings", [])
+        for (word, title) in [("clear now", "Clear Now"), ("top songs on artist", "Top Songs on Artist Pages"), ("add shelf", "Add Shelf")] {
+            let field = app.searchFields.firstMatch
+            field.tap(); field.typeText(word); pause(1.5)
+            let hit = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+            guard hit.waitForExistence(timeout: 3) else { picture("no " + title); XCTFail("\(title) is found"); return }
+            hit.tap(); pause(1.6); picture(title); pause(2)
+            guard title != "Add Shelf" else { break }
+            back(); if app.buttons["Clear text"].firstMatch.exists { app.buttons["Clear text"].firstMatch.tap() }
+        }
+    }
+
     /// Shelves on Home: found by the search, sorted by dragging inside a page that scrolls.
     func testSorting() {
         settings("Settings", [])

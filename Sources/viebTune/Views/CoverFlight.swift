@@ -256,7 +256,7 @@ extension Route {
 }
 
 extension Navigator {
-    func open(_ item: Item, from source: UUID, radius: CGFloat, badge: CoverBadge? = nil) { if let route = Route(item) { open(route, art: .cover(item.thumb), from: source, radius: radius, badge: badge) } }
+    func open(_ item: Item, from source: UUID, radius: CGFloat, badge: CoverBadge? = nil) { aim(at: item); if let route = Route(item) { open(route, art: .cover(item.thumb), from: source, radius: radius, badge: badge) } }
 
     /// The picture that was pressed grows into the page.
     func open(_ route: Route, art: FlyingArt, from source: UUID, radius: CGFloat, badge: CoverBadge? = nil) {

@@ -61,6 +61,8 @@ enum Route: Hashable {
     /// Covers from a shelf or an artist page, on a page of their own.
     case covers(title: String, items: [Item], sort: SortOrder)
     case songs(title: String, items: [Item])
+    /// Pinned to the sidebar. On the Mac, pressing it only plays it. On the iPad, where every entry is a tab, its album comes with it.
+    case song(id: String, album: String?)
 
     /// A collection's page carries what was known of it when it was opened. It's the same page if that has changed since.
     func isSame(as other: Route) -> Bool {
@@ -110,15 +112,13 @@ final class Navigator {
         var route: Route? { if case .page(let route) = self { route } else { nil } }
     }
     var place = Place.home
-    /// Counts up when the search field should get the keyboard.
-    var searchCalls = 0
     var showsSettings = false
     /// The search field has the keyboard or holds something: the gear makes room.
     var isSearching = false
     /// Tapping the tab you're on goes back to its first page, and from there into the search field.
     func tap(_ new: Place) {
         guard new == place else { place = new; return }
-        if !path.isEmpty { path = [] } else if new == .search { searchCalls += 1 }
+        if !path.isEmpty { path = [] } else if new == .search { callSearch() }
     }
     var paths: [Place: [Route]] = [:]
     /// The window got big enough for a sidebar, or too small for one: you stay on the page you're on.
@@ -129,6 +129,12 @@ final class Navigator {
         } else if let root = place.route {
             paths[.library] = [root] + (paths[place] ?? []); paths[place] = []; place = .library
         }
+    }
+    /// Taken out of the sidebar while it's open: you stay on the page, inside Home.
+    func unpinned(_ route: Route) {
+        guard place == .page(route) else { return }
+        let page: Route? = if case .song(_, let album) = route { album.map { .album(id: $0) } } else { route }
+        paths[.home] = [page].compactMap { $0 } + (paths[place] ?? []); paths[place] = []; place = .home
     }
     /// The cover each open page came from.
     @ObservationIgnored var zooms: [Route: UUID] = [:]
@@ -177,6 +183,38 @@ final class Navigator {
         nil
         #endif
     }
+    /// Counts up when the search field should get the keyboard, the one for everything or the one of the page.
+    private(set) var searchCalls = 0
+    private(set) var findCalls = 0
+    func callSearch() { searchCalls += 1; calledAt = Date() }
+    /// The page with the field may only come into being because of the call.
+    @ObservationIgnored private var calledAt = Date.distantPast
+    var wasJustCalled: Bool { Date() < calledAt + 1.5 }
+    /// ⇧⌘F: looks through the whole library, from wherever you are.
+    func searchEverything() {
+        if info != nil { hideInfo() }
+        if stage { showStage(false) }
+        #if os(macOS)
+        if columns == .detailOnly { withAnimation { columns = .all } }
+        #else
+        place = .search
+        #endif
+        callSearch()
+    }
+    #if os(macOS)
+    /// The search of the page you see, if it has one.
+    var pageFinder: Finder? {
+        guard !stage, info == nil, let finder, finder.page == pageIDs.last else { return nil }
+        return finder
+    }
+    /// Which pages are open, from the first to the one on top.
+    var pageIDs: [String] {
+        let first = search.trimmingCharacters(in: .whitespaces).isEmpty ? "0 \((section ?? .home).hashValue)" : "search"
+        return [first] + path.enumerated().map { "\($0 + 1) \($1.hashValue)" }
+    }
+    /// ⌘F: on this page where that's possible, otherwise everywhere.
+    func searchHere() { if pageFinder != nil { findCalls += 1 } else { searchEverything() } }
+    #endif
     /// Typing shows the results, whatever was open before.
     var search = "" {
         didSet {
@@ -270,7 +308,22 @@ final class Navigator {
         if place.route?.isSame(as: route) == true { place = .home }
         #endif
     }
-    func open(_ item: Item) { if let route = Route(item) { open(route) } }
+    func open(_ item: Item) {
+        aim(at: item)
+        // Already there: only the song still has to come into sight.
+        if item.kind == .track, let route = Route(item), isOnTop(route) { if stage { showStage(false) }; return }
+        if let route = Route(item) { open(route) }
+    }
+    /// A song leads to its place in the album.
+    func aim(at item: Item) { if item.kind == .track { SongAim.shared.lead(to: item) } else { SongAim.shared.forget() } }
+    private func isOnTop(_ route: Route) -> Bool {
+        #if os(macOS)
+        search.trimmingCharacters(in: .whitespaces).isEmpty && (path.last ?? section) == route
+        #else
+        let first: Route? = if case .song(_, let album) = place.route { album.map { .album(id: $0) } } else { place.route }
+        return (path.last ?? first) == route
+        #endif
+    }
     /// One that was just made. On the Mac it's chosen in the sidebar, if that has it.
     func show(playlist id: String) {
         #if os(macOS)

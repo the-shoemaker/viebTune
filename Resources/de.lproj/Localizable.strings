@@ -984,7 +984,7 @@
 "Pinned" = "Angeheftet";
 "Pin to Sidebar" = "In die Seitenleiste";
 "Nothing pinned yet" = "Noch nichts angeheftet";
-"Albums, artists and collections you want close by: choose Pin to Sidebar in their menu." = "Alben, Künstler und Sammlungen, die du zur Hand haben willst: Wähl in ihrem Menü «In die Seitenleiste».";
+"Albums, artists, songs and collections you want close by: choose Pin to Sidebar in their menu. Pressing a song plays it." = "Alben, Künstler, Songs und Sammlungen, die du zur Hand haben willst: Wähl in ihrem Menü «In die Seitenleiste». Ein Klick auf einen Song spielt ihn ab.";
 
 /* Radio, sleep timer, choosing several songs, playlist pictures */
 "Start Radio" = "Radio starten";
@@ -1084,3 +1084,6 @@
 "Year" = "Jahr";
 "You" = "Du";
 "min." = "Min.";
+"Find" = "Suchen";
+"Search Everything" = "Alles durchsuchen";
+"Go" = "Gehe zu";
