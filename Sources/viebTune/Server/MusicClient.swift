@@ -21,6 +21,8 @@ protocol MusicClient: Sendable {
     /// Changes whenever something is added or removed. Much cheaper to ask for than the lists.
     func state(_ library: String) async throws -> String
     func item(_ id: String) async throws -> Item?
+    /// Everything about one song, for its info.
+    func facts(_ track: Item) async throws -> SongFacts
     func tracks(ofAlbum id: String) async throws -> [Item]
     func albums(ofArtist id: String, library: String) async throws -> [Item]
     func tracks(ofArtist id: String, library: String) async throws -> [Item]

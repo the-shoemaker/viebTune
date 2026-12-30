@@ -11,6 +11,7 @@ struct VORing {
     _Atomic int64_t written, played, flushTo;
     atomic_bool playing;
     _Atomic float voice; // how much of the singing stays
+    _Atomic int patience, hold; // frames that have to be there after running dry, and the ones it waits for right now
     // Audio thread only.
     float gain, step, fast, slow, voiceNow;
     float *tailLeft, *tailRight; // what was playing when the buffer was flushed, fading out under the new audio
@@ -100,9 +101,15 @@ void vo_ring_set_voice(VORing *r, float share) { atomic_store_explicit(&r->voice
 void vo_ring_flush(VORing *r) { atomic_store_explicit(&r->flushTo, vo_ring_written(r), memory_order_release); }
 void vo_ring_set_playing(VORing *r, bool playing) { atomic_store_explicit(&r->playing, playing, memory_order_release); }
 
+void vo_ring_set_patience(VORing *r, int frames) { atomic_store_explicit(&r->patience, frames, memory_order_release); }
+bool vo_ring_holding(const VORing *r) { return atomic_load_explicit(&((VORing *)r)->hold, memory_order_acquire) > 0; }
+
 void vo_ring_settle(VORing *r) {
     int64_t played = atomic_load(&r->played), flush = atomic_load(&r->flushTo);
-    if (flush > played) { atomic_store(&r->played, flush); r->gain = 0; r->step = r->fast; r->tailAt = r->tailEnd = 0; }
+    if (flush > played) {
+        atomic_store(&r->hold, atomic_load(&r->patience));
+        atomic_store(&r->played, flush); r->gain = 0; r->step = r->fast; r->tailAt = r->tailEnd = 0;
+    }
 }
 
 void vo_ring_levels(const VORing *r, float *out) {
@@ -162,14 +169,19 @@ void vo_ring_render(VORing *r, float *left, float *right, int frames) {
         played = flush;
         r->gain = 0;
         r->step = r->fast;
+        atomic_store_explicit(&r->hold, atomic_load_explicit(&r->patience, memory_order_acquire), memory_order_release);
     }
     int64_t written = atomic_load_explicit(&r->written, memory_order_acquire);
     bool playing = atomic_load_explicit(&r->playing, memory_order_acquire);
     float voice = atomic_load_explicit(&r->voice, memory_order_relaxed);
     float gain = r->gain;
     if (!playing || gain >= 1) r->step = r->slow;
+    // On a slow connection, playing every little bit as it arrives would be stuttering. Better one pause, and then music again.
+    int patience = atomic_load_explicit(&r->patience, memory_order_acquire), before = atomic_load_explicit(&r->hold, memory_order_relaxed), hold = before;
+    if (hold > patience) hold = patience;
+    if (written - played >= hold) hold = 0;
     int i = 0;
-    for (; i < frames && played < written; i++) {
+    for (; i < frames && played < written && hold == 0; i++) {
         if (playing) { if (gain < 1) { gain += r->step; if (gain > 1) gain = 1; } }
         else { gain -= r->step; if (gain <= 0) { gain = 0; break; } }
         int at = (int)(played % r->capacity);
@@ -184,11 +196,13 @@ void vo_ring_render(VORing *r, float *left, float *right, int frames) {
         memset(left + i, 0, (frames - i) * sizeof(float));
         memset(right + i, 0, (frames - i) * sizeof(float));
         gain = 0; // ran dry or paused: come back with a fade
+        if (playing && played >= written) hold = patience;
     }
     for (int t = 0; t < frames && r->tailAt < r->tailEnd; t++, r->tailAt++) {
         left[t] += r->tailLeft[r->tailAt];
         right[t] += r->tailRight[r->tailAt];
     }
+    if (hold != before) atomic_store_explicit(&r->hold, hold, memory_order_release);
     r->gain = gain;
     measure(r, left, right, frames);
     atomic_store_explicit(&r->played, played, memory_order_release);

@@ -106,7 +106,7 @@ struct TrackRow: View {
         .padding(.horizontal, isTouch ? 0 : 10)
         .frame(height: ((style == .mixed ? 48 : 40) + (isTouch ? 8 : 0)) * TextScale.now)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(isPicked && !isTouch ? 0.12 : hovering ? 0.07 : 0)))
-        .overlay(alignment: .bottom) { RowLine(hidden: hovering).padding(.leading, column + gap + (style == .mixed ? 48 : 0) + rowInset).padding(.trailing, rowInset) }
+        .overlay(alignment: .bottom) { RowLine(hidden: hovering || (isPicked && !isTouch)).padding(.leading, column + gap + (style == .mixed ? 48 : 0) + rowInset).padding(.trailing, rowInset) }
         .contentShape(Rectangle())
         .pageHover { hovering = $0; if $0 { touched = true } }
         .onTapGesture(count: isTouch ? 1 : 2) { if isChoosing { pick?.toggle() } else if !player.pressedAgain(track) { play() } }
@@ -150,6 +150,9 @@ struct TrackList: View {
     @State private var width: CGFloat = 900
     /// Which list it is, for choosing several songs.
     @State private var list = UUID()
+    #if os(iOS)
+    @State private var places = TwoFingerSelect.Places()
+    #endif
 
     private func id(_ i: Int) -> String { ids?[i].uuidString ?? tracks[i].id }
     private var choices: [SongSelection.Song] { tracks.indices.map { .init(id: id($0), item: tracks[$0]) } }
@@ -163,6 +166,9 @@ struct TrackList: View {
             // Short ones all at once: then they can open and close smoothly.
             if tracks.count <= 30 { VStack(alignment: .leading, spacing: 0) { rows(discs, highest) } } else { LazyVStack(alignment: .leading, spacing: 0) { rows(discs, highest) } }
         }
+        #if os(iOS)
+        .modifier(TwoFingerSelect(places: places, list: list, playlist: playlist, all: { choices }))
+        #endif
         .measuresWidth { width = $0 }
         // The text starts where everything else on the page does, only the highlight reaches out.
         .padding(.horizontal, -rowInset)
@@ -182,6 +188,9 @@ struct TrackList: View {
                 TrackRow(track: track, number: style == .album ? track.index ?? i + 1 : i + 1, style: style, playlist: playlist, width: width, time: times?[i], highest: highest, pick: SongPick(list: list, id: row.id, playlist: playlist, all: { choices })) {
                     Player.shared.play(all ?? tracks, startingAt: all?.firstIndex(of: track) ?? i, shuffled: style == .album ? false : nil, context: context, title: title ?? playlist?.title)
                 }
+                #if os(iOS)
+                .modifier(TwoFingerSelect.Place(id: row.id, places: places))
+                #endif
                 .transition(.opacity)
             }
     }

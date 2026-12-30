@@ -41,5 +41,21 @@ import UIKit
         }
     }
 }
+/// For films of the simulator (-filmDot YES): it only records a picture when enough has changed, and leaves out the last ones of a movement.
+/// A dot at the very top that's different every time makes it take them all.
+@MainActor final class FilmDot: NSObject {
+    static let shared = FilmDot()
+    private var window: UIWindow?
+    private var link: CADisplayLink?
+    func start() {
+        guard UserDefaults.standard.bool(forKey: "filmDot"), window == nil, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let new = UIWindow(windowScene: scene)
+        new.frame = CGRect(x: scene.screen.bounds.midX - 40, y: 0, width: 80, height: 40); new.windowLevel = .alert + 1; new.isUserInteractionEnabled = false; new.isHidden = false
+        window = new
+        link = CADisplayLink(target: self, selector: #selector(tick)); link?.add(to: .main, forMode: .common)
+    }
+    @objc private func tick() { window?.backgroundColor = window?.backgroundColor == .white ? .black : .white }
+}
+
 @MainActor func trace(_ text: String) { Steps.note(text); Steps.watch.go() }
 #endif

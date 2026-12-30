@@ -157,6 +157,8 @@ struct JellyfinClient: MusicClient {
     }
 
     func item(_ id: String) async throws -> Item? { Self.item(try await get("/Items/\(id)")) }
+    /// A single one comes with everything there is.
+    func record(of id: String) async throws -> PlexRecord? { try await get("/Items/\(id)") }
 
     func tracks(ofAlbum id: String) async throws -> [Item] {
         try await items("/Items", [("ParentId", id), ("IncludeItemTypes", "Audio"), ("Recursive", "true"), ("Fields", "MediaSources,Genres"), ("SortBy", "ParentIndexNumber,IndexNumber,SortName")])
@@ -368,7 +370,7 @@ struct JellyfinClient: MusicClient {
                     year: r.int("ProductionYear"), released: r.string("PremiereDate").map { String($0.prefix(10)) }, addedAt: seconds(r.string("DateCreated")),
                     lastViewedAt: seconds(user?.string("LastPlayedDate")), userRating: user?.bool("IsFavorite") == true ? 10 : nil,
                     count: r.int("ChildCount"), subtype: nil, smart: false, playlistItemID: nil, playlistEntry: r.string("PlaylistItemId"),
-                    summary: r.string("Overview"), genre: r.strings("Genres").first, part: part,
+                    summary: r.string("Overview"), genre: r.strings("Genres").first, genres: Item.several(r.strings("Genres")), part: part,
                     plays: user?.int("PlayCount"), listeners: nil, hearted: user?.bool("IsFavorite") == true ? true : nil)
     }
 }

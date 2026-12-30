@@ -33,7 +33,8 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     private var cancelled = false
     private var interrupted = false
 
-    private var session: URLSession!
+    /// Made only when the shared one doesn't deliver.
+    private var own: URLSession?
     private var task: URLSessionDataTask?
     private var cursor: Int64 = 0
     private var attempts = 0
@@ -62,7 +63,8 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     private func wake() {
         cond.withLock {
             guard state == .loading, !cancelled, Date().timeIntervalSince(lastProgress) > (converted ? 10 : 3) else { return }
-            attempts = 0
+            attempts = 1
+            own?.invalidateAndCancel(); own = nil
             lastProgress = Date()
             start(at: cursor)
         }
@@ -107,22 +109,28 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         // The cache holds no personal data worth keeping if the app dies: an unlinked file frees itself.
         if cacheName == nil { unlink(partial.path) }
         keep = cacheName != nil
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 8 // no bytes for this long = stalled, reconnect
-        config.timeoutIntervalForResource = 24 * 3600
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.httpMaximumConnectionsPerHost = 2
-        let queue = OperationQueue()
-        queue.maxConcurrentOperationCount = 1
-        session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
         cond.withLock { start(at: 0) }
         Self.live.add(self)
     }
 
     private var keep = false
 
+    /// Connections the library has just used are still open, so a song starts without the back and forth of making a new one.
+    /// One of them may have died without a word, though. So if nothing comes, the next try gets a connection of its own.
+    private func session(_ patience: inout TimeInterval) -> URLSession {
+        // A conversion takes a moment to begin.
+        guard attempts > 0 else { patience = converted ? 12 : 4; return HTTP.session }
+        patience = converted ? 12 : 8
+        if let own { return own }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost = 2
+        let new = URLSession(configuration: config, delegate: HTTP.Redirects(), delegateQueue: nil)
+        own = new
+        return new
+    }
+
     deinit {
-        session?.invalidateAndCancel()
+        own?.invalidateAndCancel()
         if file >= 0 { close(file) }
         if state != .complete { unlink(partial.path) }
     }
@@ -137,9 +145,9 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         cond.withLock {
             cancelled = true
             task?.cancel()
+            own?.invalidateAndCancel(); own = nil
             cond.broadcast()
         }
-        session?.invalidateAndCancel()
     }
 
     /// Makes a waiting read return, without losing the download (for seeking inside the same file).
@@ -149,17 +157,80 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     // MARK: Reading (decoder threads)
 
     /// Where one decoder is in the file. Two can read the same one at once, each at its own place.
+    ///
+    /// The pictures many files begin with are left out: the decoder has no use for them, and on a slow connection the music would only
+    /// start once megabytes of cover have come through. The decoder sees a file without them.
     final class Reader {
         let source: StreamSource
         private var position: Int64 = 0
+        /// What's left out, by its place in the real file, in order.
+        private var gaps: [Range<Int64>]?
+        /// Bytes that read differently: a picture's heading says that there's nothing in it.
+        private var changed: [Int64: UInt8] = [:]
+        /// Smaller ones aren't worth it.
+        private static let least: Int64 = 48 * 1024
+
         init(_ source: StreamSource) { self.source = source }
+
         func read(into buffer: UnsafeMutablePointer<UInt8>, count: Int) -> Int {
-            let got = source.read(into: buffer, count: count, at: position)
-            if got > 0 { position += Int64(got) }
+            guard let gaps = gaps ?? look() else { return -1 }
+            var place = position, most = Int64(count)
+            for gap in gaps {
+                if place < gap.lowerBound { most = min(most, gap.lowerBound - place); break }
+                place += Int64(gap.count)
+            }
+            let got = source.read(into: buffer, count: Int(most), at: place)
+            guard got > 0 else { return got }
+            for (at, byte) in changed where at >= place && at < place + Int64(got) { buffer[Int(at - place)] = byte }
+            position += Int64(got)
             return got
         }
         func seek(to offset: Int64) -> Int64 { position = offset; return offset }
-        func size() -> Int64 { source.size() }
+        func size() -> Int64 {
+            let whole = source.size()
+            guard whole > 0, let gaps = gaps ?? look() else { return whole }
+            return whole - gaps.reduce(0) { $0 + Int64($1.count) }
+        }
+
+        /// Reads the headings at the beginning. Nil if that was interrupted.
+        private func look() -> [Range<Int64>]? {
+            var found: [Range<Int64>] = [], other: [Int64: UInt8] = [:], at: Int64 = 0, broken = false
+            func bytes(_ count: Int) -> [UInt8]? {
+                var out = [UInt8](repeating: 0, count: count), have = 0
+                while have < count {
+                    let got = out.withUnsafeMutableBufferPointer { source.read(into: $0.baseAddress! + have, count: count - have, at: at + Int64(have)) }
+                    if got < 0 { broken = true }
+                    guard got > 0 else { return nil }
+                    have += got
+                }
+                return out
+            }
+            guard let head = bytes(10) else { if broken { return nil }; gaps = []; return [] }
+            if head.starts(with: Array("ID3".utf8)), head[6...9].allSatisfy({ $0 < 128 }) {
+                // Everything the tag says is known from the library.
+                let length = head[6...9].reduce(Int64(0)) { $0 << 7 | Int64($1) } + (head[5] & 0x10 != 0 ? 20 : 10)
+                if length > Self.least { found.append(0..<length) }
+            } else if head.starts(with: Array("fLaC".utf8)) {
+                at = 4
+                for _ in 0..<64 {
+                    guard let block = bytes(4) else { if broken { return nil }; break }
+                    let length = block[1...3].reduce(Int64(0)) { $0 << 8 | Int64($1) }
+                    // A picture or empty room. It becomes empty room of no length at all.
+                    if [1, 6].contains(block[0] & 0x7f), length > Self.least {
+                        found.append(at + 4..<at + 4 + length)
+                        other[at] = block[0] & 0x80 | 1
+                        for i in 1...3 { other[at + Int64(i)] = 0 }
+                    }
+                    at += 4 + length
+                    if block[0] & 0x80 != 0 { break }
+                }
+            }
+            // A heading that promises more than there is: then the file is left as it is.
+            let whole = source.size()
+            if whole > 0, let last = found.last, last.upperBound >= whole { found = []; other = [:] }
+            gaps = found; changed = other
+            return found
+        }
     }
 
     private func read(into buffer: UnsafeMutablePointer<UInt8>, count: Int, at readPosition: Int64) -> Int {
@@ -204,7 +275,13 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         // Compressed responses would break byte positions.
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if offset > 0 { request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range") }
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        var patience = 0.0
+        let session = session(&patience)
+        request.timeoutInterval = patience // no bytes for this long = stalled, reconnect
         let new = session.dataTask(with: request)
+        new.delegate = self
+        new.priority = URLSessionTask.highPriority
         task = new
         new.resume()
         windowStart = Date(); windowBytes = 0
@@ -236,8 +313,7 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     private func finish() {
         state = .complete
         task = nil
-        // Sessions hold on to their delegate (and this open file) until they're told to stop.
-        session.finishTasksAndInvalidate()
+        own?.finishTasksAndInvalidate(); own = nil
         if keep {
             // Another player instance may have finished the same file first; either copy is fine.
             try? FileManager.default.removeItem(at: final)
@@ -252,7 +328,7 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         guard state == .loading else { return }
         state = new
         task = nil
-        session.finishTasksAndInvalidate()
+        own?.finishTasksAndInvalidate(); own = nil
         cond.broadcast()
     }
 
@@ -267,6 +343,7 @@ final class StreamSource: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             self.cond.withLock {
                 // A jump may have started a newer request meanwhile.
                 guard self.task === waitingTask, self.state == .loading else { return }
+                if self.attempts > 1 { self.own?.invalidateAndCancel(); self.own = nil }
                 self.start(at: self.cursor)
             }
         }

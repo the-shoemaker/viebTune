@@ -57,6 +57,22 @@ final class SettingsTests: AppTest {
         XCTAssertFalse(anything("Welcome to viebTune").exists)
     }
 
+    /// The search fields follow when light turns to dark while the app is open, and the app's own look counts for more than the phone's.
+    func testSearchField() {
+        for (look, phone) in [("system", XCUIDevice.Appearance.light), ("dark", .light), ("light", .dark)] {
+            XCUIDevice.shared.appearance = phone
+            open("", arguments: ["-look", look])
+            XCTAssert(app.tabBars.buttons["Search"].firstMatch.waitForExistence(timeout: 20)); pause(2)
+            app.tabBars.buttons["Search"].firstMatch.tap(); pause(1.5); picture("\(look) search")
+            if look == "system" { XCUIDevice.shared.appearance = .dark; pause(2); picture("switched search") }
+            app.tabBars.buttons["Home"].firstMatch.tap(); pause(1)
+            if look == "system" { XCUIDevice.shared.appearance = .light; pause(1.5) }
+            app.buttons["Settings"].firstMatch.tap(); pause(1.5); picture("\(look) settings")
+            if look == "system" { XCUIDevice.shared.appearance = .dark; pause(2); picture("switched settings") }
+        }
+        XCUIDevice.shared.appearance = .light
+    }
+
     /// Shelves on Home: found by the search, sorted by dragging inside a page that scrolls.
     func testSorting() {
         settings("Settings", [])

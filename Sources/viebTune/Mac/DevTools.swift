@@ -27,6 +27,14 @@ enum DevTools {
         }
     }
 
+    /// How long it is from one picture to the next on the main thread.
+    @MainActor final class Pace: NSObject {
+        private var link: CADisplayLink?, last = 0.0, all: [Double] = []
+        func start() { all = []; last = CACurrentMediaTime(); link = NSApp.windows.first { $0.isVisible && $0.frame.width > 500 }?.displayLink(target: self, selector: #selector(tick)); link?.add(to: .main, forMode: .common) }
+        @objc private func tick() { let now = CACurrentMediaTime(); all.append((now - last) * 1000); last = now }
+        func stop() -> String { link?.invalidate(); return "\(all.count) pictures, longest waits \(all.sorted(by: >).prefix(6).map { String(Int($0)) }.joined(separator: " ")) ms" }
+    }
+
     /// With the demo server: VIEBTUNE_SHOW="album:200 play lyrics" opens pages for screenshots.
     @MainActor static func showDemo() {
         guard AppInfo.isDemo, let steps = AppInfo.env["VIEBTUNE_SHOW"] else { return }
@@ -55,6 +63,15 @@ enum DevTools {
             }
             case "jellyfin": nav.addsJellyfin = true
             case "folders": nav.section = .folder(id: nil, title: "Folders")
+            case "folderpath": Task { // folders inside folders, so far in that the way here doesn't fit
+                nav.section = .folder(id: nil, title: "Folders")
+                try? await Task.sleep(for: .seconds(1))
+                let first = ((try? await LibraryStore.shared.client?.folder("", parent: nil)) ?? []).last.flatMap(Route.init)
+                guard case .folder(let id, _) = first else { return print("no folder") }
+                for name in ["Music on the Big Disk", "Imported from Old Computer", "Electronic and Ambient", "Collections and Box Sets", "Live Recordings", "Summer 2019", "Second Evening"] {
+                    nav.open(.folder(id: id, title: name)); try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
             case "album": nav.open(.album(id: parts[1]))
             case "artist": nav.open(.artist(id: parts[1], name: ""))
             case "playlist": nav.section = .playlist(id: parts[1])
@@ -74,6 +91,28 @@ enum DevTools {
                     try? await Task.sleep(for: .seconds(3))
                     nav.moveLyrics(beside: parts.contains("beside"))
                     for i in 0..<6 { photograph(to: "/tmp/film\(i).png"); try? await Task.sleep(for: .milliseconds(50)) }
+                }
+            case "stageloop": Task { @MainActor in // opens and closes the big player over and over, to look at with sample
+                    try? await Task.sleep(for: .seconds(4))
+                    for i in 0..<30 { nav.showStage(i % 2 == 0); try? await Task.sleep(for: .seconds(0.7)) }
+                    exit(0)
+                }
+            case "coverfilm": Task { @MainActor in // coverfilm:/folder, the big player opening and closing: pictures, and how evenly they come without anybody taking any
+                    let pace = Pace()
+                    try? await Task.sleep(for: .seconds(4))
+                    if parts.contains("paused") { Player.shared.pause() }
+                    for round in 0..<3 {
+                        for on in [true, false] {
+                            pace.start(); nav.showStage(on); try? await Task.sleep(for: .seconds(1)); print(on ? "opens" : "closes", round, pace.stop())
+                            try? await Task.sleep(for: .seconds(0.6))
+                        }
+                    }
+                    for on in [true, false] {
+                        nav.showStage(on)
+                        for i in 0..<20 { photograph(to: "\(parts[1])/\(on ? "in" : "out")\(String(format: "%02d", i)).png"); try? await Task.sleep(for: .milliseconds(12)) }
+                        try? await Task.sleep(for: .seconds(1.2))
+                    }
+                    exit(0)
                 }
             case "click": Task {
                     // Points from the top right corner, through the normal event path.
@@ -122,6 +161,14 @@ enum DevTools {
             case "karaoke": Task { try? await Task.sleep(for: .seconds(1)); Karaoke.shared.turnOn() }
             case "mergetest": Task { await testMerging(); exit(0) }
             case "featurestest": Task { await testFeatures(); exit(0) }
+            case "editfilm": Task { await filmEditor(parts[1]); exit(0) }
+            case "info": Task { await testInfo(parts[1]); exit(0) }
+            case "eqpage": Task { await testEqualizer(parts[1]); exit(0) }
+            case "openlyrics": Task { await testLyrics(parts[1]); exit(0) }
+            case "filters": Task { await testFilters(parts[1]); exit(0) }
+            case "ends": Task { await testEnds(parts[1]); exit(0) }
+            case "panel": Task { await testPanel(parts[1]); exit(0) }
+            case "menubar": Task { await testMenuBar(parts[1]); exit(0) }
             case "picktest": Task { @MainActor in // clicks rows: picktest:x:y of the first, z of the row height
                 try? await Task.sleep(for: .seconds(3))
                 guard let window = NSApp.windows.first(where: { $0.isVisible && $0.toolbar != nil }) else { exit(1) }
@@ -1197,6 +1244,7 @@ enum DevTools {
         case "--blend" where args.count > 4: blend(args)
         case "--mix" where args.count > 4: mix(args)
         case "--player": player(args.dropFirst(2).map { $0 })
+        case "--start" where args.count > 3: start(Double(args[2]) ?? 10, args.dropFirst(3).compactMap { URL(string: $0) })
         case "--search" where args.count > 2: search(args.dropFirst(2).map { $0 })
         case "--lookup" where args.count > 3: lookup(args)
         default: return false
@@ -1326,6 +1374,37 @@ enum DevTools {
     }
 
     /// Plays the last seconds of each song silently and checks that every song starts exactly when the one before ends.
+    /// How soon songs start, and how often they stop: --start seconds url… with scripts/dev/slow-net.py. Each is played for that long.
+    private static func start(_ seconds: Double, _ urls: [URL]) {
+        setlinebuf(stdout)
+        let player = AudioPlayer()
+        player.volume = 0
+        Task { @MainActor in
+            // The library has asked the server for something a moment ago.
+            _ = try? await HTTP.data("GET", URL(string: "/ping", relativeTo: urls[0])!.absoluteURL, headers: [:])
+            for url in urls {
+                var waits: [Double] = [], since: Double?, note = "", first: Double?
+                player.onEvent = { event in
+                    let now = CACurrentMediaTime()
+                    switch event {
+                    case .stalled(let on): if on { since = now } else if let from = since { since = nil; if first != nil { waits.append(now - from) } }
+                    case .started, .ended: break
+                    default: note = " \(event)"
+                    }
+                }
+                let began = CACurrentMediaTime()
+                player.load(AudioItem(id: UUID(), url: url, headers: [:], fileName: url.lastPathComponent, cacheName: nil, fallback: nil), play: true)
+                while CACurrentMediaTime() - began < 60, player.position < 0.01 { try? await Task.sleep(for: .milliseconds(5)) }
+                first = CACurrentMediaTime() - began
+                try? await Task.sleep(for: .seconds(seconds))
+                if let from = since { waits.append(CACurrentMediaTime() - from) }
+                print(String(format: "%@  started after %.2f s, heard %.1f of %.0f s, stopped %d times for %.1f s%@", url.lastPathComponent, first!, player.position, seconds, waits.count, waits.reduce(0, +), note))
+            }
+            exit(0)
+        }
+        RunLoop.main.run()
+    }
+
     private static func player(_ inputs: [String]) {
         setlinebuf(stdout)
         let player = AudioPlayer()

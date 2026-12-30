@@ -17,10 +17,10 @@ struct ServersPage: View {
                 PartCard(server.name + (server.kind == .plex ? " (Plex)" : " (Jellyfin)")) { rows(server) }
             }
             PartCard(note: "Everything switched on becomes one library. Duplicates show once, in the best quality.") {
-                if !store.hasPlex { PartLink("Sign In with Plex…") { AppSettings.leave { store.beginSignIn() } }.spot("Sign In with Plex…") }
-                PartLink("Add Jellyfin Server…") { AppSettings.leave { nav.addsJellyfin = true } }.spot("Add Jellyfin Server…")
-                if store.hasPlex { PartLink("Sign Out of Plex…") { leavesPlex = true }.spot("Sign Out of Plex…") }
-                PartLink("Reload Library") { Haptics.drop(); Task { await store.loadAgain() } }.spot("Reload Library")
+                if !store.hasPlex { PartAction("Sign In with Plex", "Sign In…") { AppSettings.leave { store.beginSignIn() } }.spot("Sign In with Plex") }
+                PartAction("Add Jellyfin Server", "Add…") { AppSettings.leave { nav.addsJellyfin = true } }.spot("Add Jellyfin Server")
+                PartAction("Reload Library", "Reload") { Haptics.drop(); Task { await store.loadAgain() } }.spot("Reload Library")
+                if store.hasPlex { PartAction("Sign Out of Plex", "Sign Out…", destroys: true) { leavesPlex = true }.spot("Sign Out of Plex") }
             }
         }
         .task { await store.lookAround() }
@@ -55,7 +55,7 @@ struct ServersPage: View {
             }
             if libraries.isEmpty { Text("No music here.").foregroundStyle(.secondary) }
         }
-        if server.kind == .jellyfin { PartLink("Sign Out…") { leaving = server }.spot("signout/" + server.id) }
+        if server.kind == .jellyfin { PartAction("Sign Out of This Server", "Sign Out…", destroys: true) { leaving = server }.spot("signout/" + server.id) }
     }
 }
 

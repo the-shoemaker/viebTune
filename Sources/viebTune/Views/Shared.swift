@@ -94,8 +94,10 @@ struct DeleteButton: View {
 
 /// New playlist, rename and delete dialogs.
 struct Prompts: ViewModifier {
-    /// Only one place at a time can show them.
-    var active = true
+    /// Below the big player, which shows them itself while it's open: only one place at a time can.
+    /// Asked in here and not by the page: opening or closing the player would build that anew, just when the finger lets go.
+    var isPage = false
+    private var active: Bool { !isPage || !nav.stage }
     @Bindable private var nav = Navigator.shared
     @State private var name = ""
     private var store: LibraryStore { .shared }
@@ -140,6 +142,7 @@ struct Prompts: ViewModifier {
             }
             .modifier(Asks(question: Binding(get: { if active, case .ask(let q) = nav.prompt { q } else { nil } }, set: { if $0 == nil, active { nav.prompt = nil } })))
             .modifier(PlaylistSheets(active: active))
+            .modifier(SongInfoSheet(active: active))
             .sheet(isPresented: Binding(get: { active && nav.addsJellyfin }, set: { if !$0, active { nav.addsJellyfin = false } })) { JellyfinSignIn() }
     }
 }

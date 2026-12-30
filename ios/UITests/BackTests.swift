@@ -47,6 +47,37 @@ final class BackTests: AppTest {
         XCTAssert(isHome)
     }
 
+    /// Home scrolled up under its title, into an album and back: for looking at the film, how the top fades on the way.
+    func testTopEdge() {
+        open("play", arguments: ["-look", "dark"]); XCTAssert(gear.waitForExistence(timeout: 20)); pause(3)
+        drag(from: (0.5, 0.7), to: (0.5, 0.45), speed: 700); pause(1.5); picture("home, scrolled")
+        for i in 0..<2 {
+            at(0.3, 0.42).tap(); pause(1.6)
+            if i == 0 { drag(from: (0.5, 0.7), to: (0.5, 0.35), speed: 700); pause(1); picture("album, scrolled"); drag(from: (0.5, 0.35), to: (0.5, 0.8), speed: 1500); pause(1) }
+            NSLog("RESULT film")
+            drag(from: (0.01, 0.5), to: (0.8, 0.5), speed: i == 0 ? 500 : 1500); pause(1.6)
+        }
+        picture("home, back again")
+        app.buttons["Library"].firstMatch.tap(); pause(1.5); app.staticTexts["Albums"].firstMatch.tap(); pause(2)
+        drag(from: (0.5, 0.7), to: (0.5, 0.45), speed: 700); pause(1.2); picture("albums, scrolled")
+    }
+
+    /// Back to Search: for looking at the film, how the field and its glass come back.
+    func testSearchBack() {
+        for look in ["dark", "light"] {
+            open("play", arguments: ["-look", look]); XCTAssert(gear.waitForExistence(timeout: 20)); pause(2)
+            app.buttons["Search"].firstMatch.tap(); pause(2.5); picture("search, \(look)")
+            for i in 0..<3 {
+                at(0.3, 0.42).tap(); pause(1.6)
+                if i == 0 { picture("further in, \(look)") }
+                NSLog("RESULT film")
+                drag(from: (0.01, 0.5), to: (0.8, 0.5), speed: i == 0 ? 500 : 1500); pause(1.6)
+            }
+            app.buttons["Library"].firstMatch.tap(); pause(1); app.staticTexts["Playlists"].firstMatch.tap(); pause(1.5); picture("playlists, \(look)")
+            drag(from: (0.01, 0.5), to: (0.8, 0.5), speed: 1500); pause(1.2)
+        }
+    }
+
     /// Pressing a cover the moment the swipe has ended has to open it.
     func testTapsRightAfter() {
         begin()
@@ -57,6 +88,36 @@ final class BackTests: AppTest {
             XCTAssert(inAlbum, "opens right after swiping back")
             swipeBack(); pause(1.2)
             XCTAssert(isHome, "and back")
+        }
+    }
+
+    /// Several things in a row, wherever the later ones land: one album opens, and nothing on its page is pressed while it's still growing or leaving.
+    func testQuickTaps() {
+        begin()
+        let first = (0.22, 0.45)
+        func look(_ name: String) {
+            pause(1.4)
+            print("RESULT \(name): in an album \(inAlbum), home \(isHome)")
+            for _ in 0..<4 where !isHome { swipeBack(); pause(1) }
+            if !isHome { picture(name); print("RESULT stuck, started again"); open("play"); pause(4) }
+        }
+        for spot in [first, (0.6, 0.45), (0.5, 0.47), (0.35, 0.585), (0.4, 0.72), (0.4, 0.78)] {
+            for wait in [0.12, 0.4] {
+                touches([Touch(at: 0, from: first), Touch(at: wait, from: spot)]); look("tap \(spot) after \(wait)")
+            }
+        }
+        // Out of an album that has long been there, then at once something else.
+        for (i, wait) in [0.3, 0.8].enumerated() {
+            for spot in [(0.6, 0.45), (0.5, 0.47), (0.35, 0.585), (0.4, 0.72)] {
+                cover.tap(); pause(1.4)
+                touches([Touch(at: 0, from: (0.01, 0.5), to: (0.8, 0.5), seconds: 0.25), Touch(at: wait, from: spot)]); look("out, tap \(spot) \(i)")
+            }
+        }
+        // In, back, and the next one, all within a second or so.
+        for (back, next) in [(0.3, 0.55), (0.8, 1.05)] {
+            for spot in [first, (0.6, 0.45), (0.5, 0.47), (0.4, 0.72)] {
+                touches([Touch(at: 0, from: first), Touch(at: back, from: (0.01, 0.5), to: (0.8, 0.5), seconds: 0.25), Touch(at: next, from: spot)]); look("back at \(back), tap \(spot) at \(next)")
+            }
         }
     }
 

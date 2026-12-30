@@ -61,7 +61,8 @@ struct Reader: View {
     var body: some View {
         #if os(macOS)
         page
-            .mask { VStack(spacing: 0) { Color.black; fade.frame(height: 130) } }
+            // Behind the button, and faintly on to the window's edge.
+            .mask { VStack(spacing: 0) { Color.black; PartFade.edge(.bottom, rest: PartFade.rest).frame(height: 130) } }
             .overlay(alignment: .bottomTrailing) {
                 Button { dismiss() } label: { Text("Done").fontWeight(.semibold).padding(.horizontal, 10).frame(height: 24) }
                     .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large).keyboardShortcut(.defaultAction).padding(20)
@@ -74,11 +75,6 @@ struct Reader: View {
             page.toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         #endif
-    }
-
-    /// The text dissolves on its way out, without an edge.
-    private var fade: some View {
-        LinearGradient(stops: (0...10).map { i in let x = Double(i) / 10; return .init(color: .black.opacity(1 - x * x * (3 - 2 * x)), location: x * 0.62) }, startPoint: .top, endPoint: .bottom)
     }
 
     private var page: some View {

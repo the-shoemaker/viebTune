@@ -14,7 +14,7 @@ Playlists, collections and ratings really change, until it's restarted. For test
 --chaos drops connections mid-file, answers 503 now and then and stalls, like a bad network does.
 Needs ffmpeg with encoders (brew install ffmpeg). Files go to ~/Library/Caches/viebTune-build/mock.
 """
-import argparse, colorsys, hashlib, http.server, json, os, pathlib, random, re, socketserver, struct, subprocess, time, urllib.parse
+import argparse, colorsys, hashlib, http.server, json, os, pathlib, random, re, shutil, socketserver, struct, subprocess, time, urllib.parse
 
 CACHE = pathlib.Path.home() / "Library/Caches/viebTune-build/mock"
 SECONDS = 24
@@ -152,7 +152,7 @@ def library():
     for i, (title, artist, year, genre) in enumerate(ALBUMS):
         key, parent = str(200 + i if i < 100 else 600000 + i), artists[artist]
         albums.append(dict(ratingKey=key, key=f"/library/metadata/{key}/children", type="album", title=title, parentTitle=artist, parentRatingKey=parent["ratingKey"], thumb=f"/cover/{i % 60}",
-                           year=year, originallyAvailableAt=f"{year}-03-0{i % 9 + 1}", addedAt=1700000000 + i * 86400, userRating=[10, None, 8, 6][i % 4], leafCount=6, viewCount=[130, 1, 47, 1204][i % 4], Genre=[dict(tag=genre)],
+                           year=year, originallyAvailableAt=f"{year}-03-0{i % 9 + 1}", addedAt=1700000000 + i * 86400, userRating=[10, None, 8, 6][i % 4], leafCount=6, viewCount=[130, 1, 47, 1204][i % 4], Genre=[dict(tag=genre)] + ([dict(tag="Live")] if i % 3 == 0 else []),
                            **({"lastViewedAt": 1760000000 - i * 5000} if i % 2 == 0 else {})))
         for j in range(6):
             t, f = str(1000 + counter if counter < 1000 else 700000 + counter), files[counter % len(files)]
@@ -167,13 +167,37 @@ def library():
     return list(artists.values()), albums, tracks, parts
 
 
+def in_full(x):
+    """A single entry comes with more than in the lists: the streams of its files, the label, moods and styles."""
+    if x["type"] == "album": return dict(x, studio="Lantern Records", Mood=[dict(tag="Dreamy"), dict(tag="Nocturnal")], Style=[dict(tag="Synth-Pop"), dict(tag="Dream Pop")])
+    if x["type"] != "track": return x
+    def stream(m):
+        fine, lossless = "24-96" in x["title"] or "24-192" in x["title"], m["audioCodec"] in ("flac", "alac", "pcm")
+        rate = 192000 if "24-192" in x["title"] else 96000 if fine else 44100
+        return dict(streamType=2, codec=m["audioCodec"], bitrate=m["bitrate"], samplingRate=rate, channels=6 if "5.1" in x["title"] else 2, loudness=-9.4, **(dict(bitDepth=24 if fine else 16) if lossless else {}))
+    return dict(x, Media=[dict(m, Part=[dict(p, file=f"/volume1/Music/{x['grandparentTitle']}/{x['parentTitle']}/{x['index']:02d} {x['title']}.{p['container']}", Stream=[stream(m)]) for p in m["Part"]]) for m in x.get("Media", [])])
+
+
+def converted(path, kbps):
+    """The song as an MP3 of that size, made once."""
+    song = next((t for t in LIBRARY[2] if t["ratingKey"] == path.split("/")[-1]), None)
+    if not song or not shutil.which("ffmpeg"): return None
+    source = LIBRARY[3][song["Media"][0]["Part"][0]["key"].split("/")[3]]
+    out = CACHE / f"small-{pathlib.Path(source).stem}-{int(kbps)}.mp3"
+    if not out.exists():
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-vn", "-c:a", "libmp3lame", "-b:a", f"{int(kbps)}k", "-f", "mp3", str(out) + ".part"], check=False)
+        if not os.path.exists(str(out) + ".part"): return None
+        os.replace(str(out) + ".part", out)
+    return out
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     chaos = False
     slow = 0
     seen = {}
 
-    def log_message(self, *_): pass
+    def log_message(self, *a): (ARGS.log and print(time.strftime("%T"), self.command, self.path[:150], self.headers.get("Range"), flush=True))
 
     def reply(self, body, kind="application/json", status=200, headers={}):
         self.send_response(status)
@@ -222,11 +246,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if ARGS.demo: pass
             elif n == 1071 or (n % 5 == 3 and "download" not in q): return self.reply(b"<h1>500 Internal Server Error</h1>", "text/html", 500)
         if p.startswith("/library/parts/"): return self.part(parts[p.split("/")[3]])
-        # Conversions: always the same MP3, made on the fly (no ranges).
+        # Conversions, no ranges. A real one in the size that was asked for if there's ffmpeg, otherwise always the same MP3.
         if p.startswith("/music/:/transcode"):
             self.headers.replace_header("Range", "") if self.headers.get("Range") else None
-            mp3 = next(v for v in parts.values() if str(v).endswith(".mp3") or ".mp3" in str(v))
-            return self.part(mp3)
+            return self.part(converted(q.get("path", ""), q.get("musicBitrate", "320")) or next(v for v in parts.values() if ".mp3" in str(v)))
         if p == "/photo/:/transcode" and ARGS.demo: return self.reply((DEMO / "covers" / f"{q['url'].split('/')[2]}.jpg").read_bytes(), "image/jpeg")
         if p == "/photo/:/transcode": return self.reply(make_cover(int(q["url"].split("/")[2]), min(int(q["width"]), 600)), "image/png")
         if p == "/identity": return self.box(machineIdentifier="demo")
@@ -256,7 +279,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p == "/hubs/search": return self.box(Hub=[dict(Metadata=[x for x in everything if q["query"].lower() in x["title"].lower()][:25])])
         if m := re.fullmatch(r"/library/metadata/(\d+)(/children)?", p):
             if m[2]: return self.box(Metadata=[x for x in albums + tracks if x["parentRatingKey"] == m[1]])
-            return self.box(Metadata=[x for x in everything if x["ratingKey"] == m[1]])
+            return self.box(Metadata=[in_full(x) for x in everything if x["ratingKey"] == m[1]])
         if p == "/:/rate":
             if q["key"] not in known: return self.reply(b"{}", status=404)
             stars = float(q["rating"])
@@ -385,6 +408,7 @@ if __name__ == "__main__":
     ap.add_argument("--chaos", action="store_true")
     ap.add_argument("--slow", type=int, default=0)
     ap.add_argument("--big", type=int, default=0, help="this many albums in all, to see how a large library behaves")
+    ap.add_argument("--log", action="store_true", help="every request")
     ap.add_argument("--demo", action="store_true", help="invented albums with real pictures, for screenshots")
     ARGS = args = ap.parse_args()
     # Made-up albums by made-up artists, about seven each, after the real twelve.

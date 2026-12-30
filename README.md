@@ -59,7 +59,7 @@ Karaoke turns down the voice while the music keeps playing. That happens on your
 
 AutoMix matches the tempo of two songs and lines up their beats. Middle and treble blend over, and the bass changes hands on a single beat. If you'd rather not, choose a plain crossfade or no gap at all.
 
-When the queue runs out, Autoplay continues with the artist's next album or with music that fits. You can also start a radio from any song, album or artist. A sleep timer fades the music out after a while, or stops it after the song.
+When the queue runs out, Autoplay continues with the artist's next album or with music that fits. You can also start a radio from any song, album or artist. A sleep timer stops the music after a while. It lets the song finish and fades out softly.
 
 ### Keep your own order
 
@@ -71,6 +71,11 @@ When the queue runs out, Autoplay continues with the artist's next album or with
 - Pin albums, artists and collections to the sidebar.
 - Choose the shelves on Home yourself: what's in them, how it's sorted and how many covers they show.
 - Rate songs and albums with stars. The rating is saved on your server.
+- Filter albums, artists, songs and playlists by genre, decade, rating or quality, or by rules of your own, like everything you haven't played in the last year. Save the filters you like.
+
+### Keep it in the menu bar
+
+Switch on the small player in the menu bar if you want to close the window. It has the cover, the timeline, the volume and what comes next. It's off until you turn it on under Settings › General.
 
 ### Take it with you
 
@@ -89,11 +94,13 @@ Plex and Jellyfin show up as one library. An album that's on two servers appears
   <img src="docs/images/iphone-lyrics.webp" width="24%" alt="Lyrics">
 </p>
 
-The same library, queue, lyrics, karaoke and downloads. Swipe a song to the left to play it next, or to the right to add it to the queue.
+The same library, queue, lyrics, karaoke and downloads. Swipe a song to the left to play it next, or to the right to add it to the queue. Swipe over songs with two fingers to select several.
 
 ## Sound
 
 viebTune decodes the files itself with FFmpeg, so it plays FLAC, ALAC, MP3, AAC, Opus, WAV, AIFF, DSD, APE, WMA and many more without your server converting anything. Songs follow each other without a gap, and volume differences between them are evened out. When the connection drops, it reconnects and carries on where it was.
+
+Song Info, in the menu of every song, shows the format and quality of the file, how it's streamed and where else you have it.
 
 There's also an equalizer, and a mono switch for single songs or everything.
 

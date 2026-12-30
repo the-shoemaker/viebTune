@@ -135,7 +135,7 @@ struct KaraokePage: View {
             PartCard {
                 switch model.fine {
                 case .downloading(let share): loading("Karaoke works already. Downloading the better model…", share)
-                case .missing, .failed: PartLink("Download the Better Model") { model.download() }
+                case .missing, .failed: PartAction("Download the Better Model", "Download") { model.download() }
                 case .ready, .unsupported: EmptyView()
                 }
                 LabeledContent("Karaoke Model") {

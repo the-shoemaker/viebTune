@@ -109,9 +109,23 @@ final class ListTests: AppTest {
         picture("album with ratings")
         open("rated", arguments: ["-showsRatings", "<true/>"]); pause(4); picture("rated page")
         open("albums", arguments: ["-showsRatings", "<true/>"]); pause(4); picture("albums with ratings")
-        see(button("Rating Filter"), "can be narrowed down")
-        button("Rating Filter").tap(); pause(1); picture("rating filter")
+        see(button("Filter"), "can be narrowed down")
+        button("Filter").tap(); pause(1); picture("filter")
         open("library", arguments: ["-showsRatings", "<true/>"]); pause(3); picture("library with ratings")
+    }
+
+    /// Filters on the albums: the half sheet, the whole one, chips on the page, and away again.
+    func testFilters() {
+        reset(); open("albums"); pause(4); picture("albums")
+        button("Filter").tap(); pause(1.5); picture("half")
+        XCTAssert(app.buttons["Not Rated"].firstMatch.waitForExistence(timeout: 5), "there is something to choose")
+        drag(from: (0.5, 0.6), to: (0.5, 0.15)); pause(1.2); picture("whole")
+        app.buttons["Live"].firstMatch.tap(); pause(1); picture("chosen")
+        drag(from: (0.5, 0.08), to: (0.5, 0.95), speed: 2500); pause(1.2)
+        if app.buttons["Not Rated"].firstMatch.exists { drag(from: (0.5, 0.55), to: (0.5, 0.98), speed: 2500); pause(1.2) }
+        picture("chips")
+        open("playlist:800"); pause(4); picture("playlist")
+        button("Filter").tap(); pause(1.5); picture("playlist, filter")
     }
 
     /// Switched off, nothing on any page speaks of them.

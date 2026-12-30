@@ -64,7 +64,7 @@ final class LibraryStore {
     @ObservationIgnored private var ratedAt: [String: Date] = [:]
     /// Songs with a rating, as the server has them. Nil until they're known.
     private(set) var ratedSongs: [Item]? { didSet { songRatings = Dictionary((ratedSongs ?? []).map { ($0.ratingKey, $0.stars) }, uniquingKeysWith: max) } }
-    @ObservationIgnored private var songRatings: [String: Double] = [:]
+    @ObservationIgnored private(set) var songRatings: [String: Double] = [:]
     /// Those the server hasn't heard of yet, because it was away.
     @ObservationIgnored private var unsent: [String: Double] = [:] { didSet { if unsent != oldValue { defaults.set(unsent, forKey: isDemo ? "unsentRatings.demo" : "unsentRatings") } } }
 
@@ -162,6 +162,16 @@ final class LibraryStore {
         Player.shared.serverMoved()
         Downloads.shared.addressesChanged()
         library = MusicLibrary(id: sources.map { "\($0.server)/\($0.library.id)" }.joined(separator: "+"), title: sources.map(\.library.title).joined(separator: ", "))
+    }
+
+    /// The server a song is on and the way there, for its info.
+    enum Way { case home, away, relay }
+    func way(to track: Item) -> (server: String, way: Way, secure: Bool)? {
+        let tag = track.ratingKey.contains("~") ? String(track.ratingKey.prefix { $0 != "~" }) : nil
+        guard let (id, client) = clients.first(where: { tag == nil || MergedClient.Part.tag($0.key) == tag }) else { return nil }
+        let uri = client.baseURL, server = servers.first { $0.id == id }, host = URLComponents(string: uri)?.host ?? ""
+        let near = server?.connections.first { $0.uri == uri }?.local ?? (host.hasSuffix(".local") || ["10.", "192.168.", "127.", "localhost"].contains { host.hasPrefix($0) })
+        return (server?.name ?? "", server?.isRelay(uri) == true ? .relay : near ? .home : .away, uri.hasPrefix("https"))
     }
 
     // MARK: Opening from the last time
@@ -749,8 +759,13 @@ final class LibraryStore {
     func createPlaylist(_ title: String, tracks: [Item] = [], on home: String? = nil) {
         guard let library, let title = Self.name(title) else { return }
         var made: String?
-        change({ made = try await $0.createPlaylist(title, tracks: tracks.map(\.ratingKey), library: home ?? library.id) }, done: tracks.isEmpty ? nil : say("Created “\(title)” with \(songs(tracks.count))")) {
-            if let made { self.used(made); if tracks.isEmpty { Navigator.shared.open(.playlist(id: made)) } }
+        let before = Set((all.playlists ?? []).map(\.ratingKey))
+        change({ made = try await $0.createPlaylist(title, tracks: tracks.map(\.ratingKey), library: home ?? library.id) }) {
+            // Not every server says which one it made. Then it's the new one of that name.
+            guard let id = made ?? self.all.playlists?.first(where: { !before.contains($0.ratingKey) && $0.title == title })?.ratingKey else { return }
+            self.used(id)
+            if tracks.isEmpty { return Navigator.shared.show(playlist: id) }
+            self.tell(say("Created “\(title)” with \(songs(tracks.count))"), offer: say("Open")) { Navigator.shared.show(playlist: id) }
         }
     }
 
@@ -840,7 +855,11 @@ final class LibraryStore {
 
     func rename(_ list: Item, to title: String) { if let title = Self.name(title), title != list.title { change({ try await $0.rename(list, to: title) }) } }
     func delete(_ list: Item) {
-        change({ try await $0.delete(list) }, done: say("Deleted “\(list.title)”")) {
+        change({
+            try await $0.delete(list)
+            // Before the lists are read again: its page would be empty then.
+            await MainActor.run { if let page = Route(list) { withAnimation(.smooth(duration: 0.3)) { Navigator.shared.leave(page) } } }
+        }, done: say("Deleted “\(list.title)”")) {
             if list.kind == .playlist, Downloads.shared.state(of: list) != .none { Downloads.shared.remove(list) }
             self.recentPlaylists.removeAll { $0 == list.ratingKey }
             SidebarLayout.shared.pin(list, false)

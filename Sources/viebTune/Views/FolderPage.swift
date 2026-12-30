@@ -94,7 +94,7 @@ struct FolderPage: View {
     private var bar: some View {
         HStack(spacing: 8) {
             if way.count > 1 {
-                ScrollView(.horizontal) {
+                PartFadingRow {
                     HStack(spacing: 5) {
                         ForEach(Array(way.enumerated()), id: \.offset) { i, step in
                             if i > 0 { Image(systemName: "chevron.right").font(.scaled(size: 9, weight: .semibold)).foregroundStyle(.tertiary) }
@@ -107,7 +107,7 @@ struct FolderPage: View {
                         }
                     }
                 }
-                .scrollIndicators(.hidden).defaultScrollAnchor(.trailing, for: .initialOffset).defaultScrollAnchor(.leading, for: .alignment)
+                .defaultScrollAnchor(.trailing, for: .initialOffset).defaultScrollAnchor(.leading, for: .alignment)
                 .font(.scaled(size: 13))
             } else { Text(count).font(.scaled(size: 13)).foregroundStyle(.secondary) }
             Spacer(minLength: 8)

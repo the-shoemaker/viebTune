@@ -10,6 +10,7 @@ import SwiftUI
 //             PartPicker("Theme", selection: $theme) { ForEach(Theme.allCases) { Text($0.title).tag($0) } }
 //             PartSlider("Size", value: $size, in: 10...40, step: 1) { "\(Int($0)) pt" }
 //             PartLink("Shortcuts", page: "general/shortcuts")
+//             PartAction("Library", "Reload") { reload() }                 // a row that does something
 //         }
 //     }
 
@@ -315,7 +316,7 @@ struct PartSlider: View {
     }
 }
 
-/// A row that leads somewhere: to a page of the settings (›), out of the app (↗), or does something.
+/// A row that leads somewhere: to a page of the settings (›) or out of the app (↗). One that does something is `PartAction`.
 struct PartLink: View {
     private enum Goal { case page(String), web(URL), action(() -> Void) }
     private let title: String, symbol: String?, value: String?, goal: Goal
@@ -326,9 +327,11 @@ struct PartLink: View {
     private init(ready title: String, _ symbol: String?, _ value: String?, _ goal: Goal) { self.title = title; self.symbol = symbol; self.value = value; self.goal = goal }
     init(_ title: LocalizedStringResource, _ symbol: String? = nil, value: String? = nil, page: String) { self.init(ready: title.text, symbol, value, .page(page)) }
     init(_ title: LocalizedStringResource, _ symbol: String? = nil, url: URL) { self.init(ready: title.text, symbol, nil, .web(url)) }
+    @available(*, deprecated, message: "Nobody sees on a Mac that this row can be clicked. Use PartAction(\"Name\", \"Verb\") { … }")
     init(_ title: LocalizedStringResource, _ symbol: String? = nil, action: @escaping () -> Void) { self.init(ready: title.text, symbol, nil, .action(action)) }
     @_disfavoredOverload init<S: StringProtocol>(_ title: S, _ symbol: String? = nil, value: String? = nil, page: String) { self.init(ready: String(title), symbol, value, .page(page)) }
     @_disfavoredOverload init<S: StringProtocol>(_ title: S, _ symbol: String? = nil, url: URL) { self.init(ready: String(title), symbol, nil, .web(url)) }
+    @available(*, deprecated, message: "Nobody sees on a Mac that this row can be clicked. Use PartAction(\"Name\", \"Verb\") { … }")
     @_disfavoredOverload init<S: StringProtocol>(_ title: S, _ symbol: String? = nil, action: @escaping () -> Void) { self.init(ready: String(title), symbol, nil, .action(action)) }
 
     var body: some View {
@@ -359,6 +362,50 @@ struct PartLink: View {
         else { Text(title) }
     }
     private func end(_ symbol: String) -> some View { Image(systemName: symbol).font(.caption.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true) }
+}
+
+/// A row that does something. On the Mac it has a button at its end with one word, "Show" or "Remove…" (… only if something is asked first).
+/// On iPhone and iPad the whole row is the button, in the app's colour, or red if it destroys something.
+struct PartAction: View {
+    private let title: String, verb: String, note: String?, symbol: String?, destroys: Bool, action: () -> Void
+    /// `note` is the small line below the name.
+    init(_ title: LocalizedStringResource, _ verb: LocalizedStringResource, note: LocalizedStringResource? = nil, symbol: String? = nil, destroys: Bool = false, action: @escaping () -> Void) {
+        self.init(ready: title.text, verb.text, note?.text, symbol, destroys, action)
+    }
+    @_disfavoredOverload init<S: StringProtocol>(_ title: S, _ verb: S, note: S? = nil, symbol: String? = nil, destroys: Bool = false, action: @escaping () -> Void) {
+        self.init(ready: String(title), String(verb), note.map { String($0) }, symbol, destroys, action)
+    }
+    private init(ready title: String, _ verb: String, _ note: String?, _ symbol: String?, _ destroys: Bool, _ action: @escaping () -> Void) {
+        self.title = title; self.verb = verb; self.note = note; self.symbol = symbol; self.destroys = destroys; self.action = action
+    }
+    var body: some View {
+        #if os(macOS)
+        LabeledContent { Button(verb, role: destroys ? .destructive : nil, action: action).accessibilityLabel(verb + ", " + title) } label: {
+            if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+            if let note { Text(note) }
+        }
+        #else
+        Button(role: destroys ? .destructive : nil, action: action) {
+            HStack(spacing: 0) {
+                PartRowText {
+                    Group { if let symbol { Label(title, systemImage: symbol) } else { Text(title) } }.foregroundStyle(destroys ? AnyShapeStyle(.red) : AnyShapeStyle(.tint))
+                    if let note { Text(note) }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(PartRowButtonStyle())
+        #endif
+    }
+}
+
+/// "Show Welcome Again", the same in every app: a card of its own near the end of General. The search finds it as "welcome".
+struct PartWelcomeAgain: View {
+    let show: () -> Void
+    init(_ show: @escaping () -> Void) { self.show = show }
+    var body: some View {
+        PartCard { PartAction(partSay("Show Welcome Again", "Willkommen nochmals zeigen"), partSay("Show", "Zeigen"), action: show).partSpot("welcome") }
+    }
 }
 
 /// The whole row can be pressed, up to the edges of the card.

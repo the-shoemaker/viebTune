@@ -124,7 +124,7 @@ struct FadingLine<Content: View>: View {
             content.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).opacity(shows ? 0 : 1)
                 .overlay(alignment: .leading) { if shows { content.fixedSize().transition(.identity) } }
                 .clipped()
-                .mask { HStack(spacing: 0) { Rectangle(); LinearGradient(colors: [.black, .black.opacity(shows ? 0 : 1)], startPoint: .leading, endPoint: .trailing).frame(width: 26) } }
+                .mask { HStack(spacing: 0) { Rectangle(); PartFade.edge(.trailing, strength: shows ? 1 : 0).frame(width: 34) } }
             if let fact, shows { Group { if isColumn { ColumnFact(fact) } else { Text(fact).monospacedDigit().lineLimit(1) } }.fixedSize().transition(.move(edge: .trailing).combined(with: .opacity)) }
         }
     }
@@ -137,20 +137,26 @@ extension EnvironmentValues {
 
 /// How good albums sound: the average of their songs. Known once the search has read all songs.
 @MainActor enum AlbumQuality {
-    private static var known: [String: (rate: Int, format: String)] = [:]
+    /// `rate` in kbps, `format` that of the first song.
+    struct Sound: Sendable { var rate = 0, format = "", isLossless = false, seconds = 0.0 }
+    private static var known: [String: Sound] = [:]
     private static var count = -1
 
-    static func rate(_ item: Item) -> Int { item.kind == .track ? item.part?.bitrate ?? 0 : all[item.ratingKey]?.rate ?? 0 }
+    static func rate(_ item: Item) -> Int { item.kind == .track ? item.part?.bitrate ?? 0 : find(item.ratingKey, in: all)?.rate ?? 0 }
     static func label(_ item: Item) -> String? {
-        let (rate, format) = item.kind == .track ? (item.part?.bitrate ?? 0, item.formatLabel) : all[item.ratingKey] ?? (0, "")
+        let (rate, format) = item.kind == .track ? (item.part?.bitrate ?? 0, item.formatLabel) : find(item.ratingKey, in: all).map { ($0.rate, $0.format) } ?? (0, "")
         return rate > 0 ? "\(format) \(rate.formatted(.number.grouping(.never))) kbps" : nil
     }
-    private static var all: [String: (rate: Int, format: String)] {
+    /// An album on two servers has an id made of both, its songs only know their own.
+    nonisolated static func find(_ id: String, in all: [String: Sound]) -> Sound? { all[id] ?? id.split(separator: "+").lazy.compactMap { all[String($0)] }.first }
+    static var all: [String: Sound] {
         guard let songs = SongIndex.shared.songs else { return [:] }
         if songs.count != count {
             count = songs.count
-            known = Dictionary(grouping: songs.filter { $0.parentRatingKey != nil && ($0.part?.bitrate ?? 0) > 0 }, by: { $0.parentRatingKey! })
-                .mapValues { tracks in (tracks.reduce(0) { $0 + ($1.part?.bitrate ?? 0) } / tracks.count, tracks[0].formatLabel) }
+            known = Dictionary(grouping: songs.filter { $0.parentRatingKey != nil && ($0.part?.bitrate ?? 0) > 0 }, by: { $0.parentRatingKey! }).mapValues { tracks in
+                Sound(rate: tracks.reduce(0) { $0 + ($1.part?.bitrate ?? 0) } / tracks.count, format: tracks[0].formatLabel,
+                      isLossless: tracks.allSatisfy { SongFacts.File.isLossless($0.part?.codec ?? $0.part?.container ?? "") }, seconds: tracks.reduce(0) { $0 + $1.seconds })
+            }
         }
         return known
     }

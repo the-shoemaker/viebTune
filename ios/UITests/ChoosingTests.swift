@@ -36,6 +36,43 @@ final class ChoosingTests: AppTest {
         XCTAssertFalse(button("Done").exists, "gone with the page"); picture("back")
     }
 
+    /// Two fingers across the list, as in Apple's own.
+    func testTwoFingers() {
+        open("album:200 play"); XCTAssert(row("Lanterns Out").waitForExistence(timeout: 20)); pause(3)
+        drag(from: (0.5, 0.65), to: (0.5, 0.25)); pause(1); picture("before")
+        let height = app.frame.height
+        func middle(_ title: String) -> Double { row(title).frame.midY / height }
+        let first = "Lanterns Out", second = row("Signal Fires").frame.midY, step = (second - row(first).frame.midY) / height
+        let from = middle(first), playing = app.descendants(matching: .any)["small player"].firstMatch.label
+        // Down over three songs.
+        twoFingers(through: [(0.4, from), (0.4, from + step * 2)]); pause(0.8); picture("three")
+        XCTAssert(button("Done").exists, "the bar is there"); XCTAssert(count.contains("3 songs"), count)
+        // Soon enough: the song is only 24 seconds long, then the next one comes by itself.
+        XCTAssertEqual(app.descendants(matching: .any)["small player"].firstMatch.label, playing, "no song was started by it")
+        XCTAssertEqual(middle(first), from, accuracy: 0.01, "the page stayed where it was")
+        // Starting on a chosen one takes out.
+        twoFingers(through: [(0.4, from + step), (0.4, from + step * 2)]); pause(0.8)
+        XCTAssert(count.contains("1 song"), "two taken out: " + count)
+        // On, and part of the way back.
+        twoFingers(through: [(0.4, from + step), (0.4, from + step * 3), (0.4, from + step)]); pause(0.8)
+        XCTAssert(count.contains("2 songs"), "back again: " + count)
+        // One finger still scrolls, and a tap still chooses.
+        row("Soft Machines").tap(); pause(0.5); XCTAssert(count.contains("3 songs"), "after a tap: " + count)
+        drag(from: (0.4, from + step), to: (0.4, from + step + 0.15)); pause(0.8)
+        XCTAssertNotEqual(middle(first), from, accuracy: 0.02, "one finger scrolls"); XCTAssert(count.contains("3 songs"), "after scrolling: " + count)
+        button("Done").tap(); pause(0.8); XCTAssertFalse(button("Done").exists, "over")
+    }
+
+    /// Held at the edge, a long list scrolls along.
+    func testTwoFingersFar() {
+        open("playlist:802 play"); pause(6); picture("long list")
+        drag(from: (0.5, 0.65), to: (0.5, 0.25)); pause(1)
+        twoFingers(through: [(0.4, 0.4), (0.4, 0.8)], seconds: 0.6, hold: 2.5); pause(0.8); picture("far down")
+        print("RESULT", count)
+        let songs = Int(count.split(separator: " ").first ?? "") ?? 0
+        XCTAssertGreaterThan(songs, 9, "more than fits between the two places")
+    }
+
     func testSleepAndRadio() {
         open("play player"); pause(6)
         button("More").tap(); pause(1); picture("player menu")

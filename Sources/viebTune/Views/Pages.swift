@@ -52,13 +52,13 @@ struct CollectionPage: View {
     let item: Item
     let items: [Item]
     @AppStorage("sort.collection") private var order = Sorting(.title)
-    @State private var filter = RatingFilter.all
+    @State private var filter = PartFilter()
     @Environment(\.found) private var find
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        let found = filter.among(items).found(by: find)
         let kind: Item.Kind = item.subtype == "artist" ? .artist : .album
+        let kept = filter.among(items, kind), found = kept.found(by: find)
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 if find.isEmpty || sizeClass != .compact { Header(item: item, title: item.title, subtitle: nil, detail: { var all = item; if !items.isEmpty { all.count = items.count }; return all.holds ?? "" }()) }
@@ -66,10 +66,10 @@ struct CollectionPage: View {
                     HStack {
                         Text(kind == .artist ? "Artists" : "Albums").font(.scaled(size: 19, weight: .bold))
                         Spacer()
-                        if items.count > 1 { RatingFilterMenu(filter: $filter) }
-                        ArrangeControls(order: $order, options: SortOrder.options(for: kind))
+                        ArrangeControls(order: $order, options: SortOrder.options(for: kind), filter: items.count > 1 ? ($filter, items, kind) : nil)
                     }
-                    if found.isEmpty, !find.isEmpty { NothingFound(text: find) } else if found.isEmpty, filter != .all { NoneRated() }
+                    MusicFilterChips(filter: $filter, kind: kind)
+                    if kept.isEmpty, !items.isEmpty { PartFilterEmpty(filter: $filter) } else if found.isEmpty, !find.isEmpty { NothingFound(text: find) }
                     Covers(items: order.sort(found), collection: item).environment(\.sortedBy, order.order)
                 }
                 .modifier(AfterCover())
@@ -266,12 +266,12 @@ struct PlaylistPage: View {
     private var store: LibraryStore { .shared }
     @State private var find = ""
     @AppStorage("sort.playlist") private var order = Sorting(.own)
-    @State private var filter = RatingFilter.all
+    @State private var filter = PartFilter()
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         Loading(id: [id, "\(store.playlistRevision)"], early: store.playlists?.contains { $0.ratingKey == id } == true ? [] : nil) { try await client.tracks(ofPlaylist: id) } content: { original in
-            let tracks = order.sort(original)
+            let tracks = order.sort(original), kept = filter.among(tracks, .track)
             let playlist = store.playlists?.first { $0.ratingKey == id }
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
@@ -279,21 +279,22 @@ struct PlaylistPage: View {
                         Header(item: playlist, title: playlist?.title ?? say("Playlist"), subtitle: nil,
                                detail: "", facts: [.songs(tracks.isEmpty ? playlist?.count ?? 0 : tracks.count), tracks.isEmpty ? nil : .length(tracks.reduce(0) { $0 + $1.seconds }.spoken)], key: id, isEmpty: tracks.isEmpty && playlist?.count == 0, play: { shuffled in
                             if tracks.isEmpty, let playlist { return Player.shared.play(playlist, shuffled: shuffled) }
-                            Player.shared.play(tracks, shuffled: shuffled, context: id, title: playlist?.title)
+                            Player.shared.play(kept.isEmpty ? tracks : kept, shuffled: shuffled, context: id, title: playlist?.title)
                         }).transition(.opacity)
                     }
-                    let kept = filter.among(tracks), found = kept.found(by: find)
-                    if found.isEmpty, !find.isEmpty { NothingFound(text: find) }
+                    let found = kept.found(by: find)
+                    if found.isEmpty, !kept.isEmpty, !find.isEmpty { NothingFound(text: find) }
                     if tracks.isEmpty, (playlist?.count ?? 0) == 0 { EmptyPlaylist(playlist: playlist) }
                     VStack(alignment: .leading, spacing: 8) {
                         if !tracks.isEmpty {
                             // Icons only where the words would be cut off.
                             ViewThatFits(in: .horizontal) {
-                                tools(playlist, words: true)
-                                tools(playlist, words: false)
+                                tools(playlist, tracks, words: true)
+                                tools(playlist, tracks, words: false)
                             }
                         }
-                        if kept.isEmpty, !tracks.isEmpty { NoneRated() }
+                        MusicFilterChips(filter: $filter, kind: .track).padding(.vertical, 4)
+                        if kept.isEmpty, !tracks.isEmpty { PartFilterEmpty(filter: $filter) }
                         TrackList(tracks: found, all: kept, style: .mixed, context: id, playlist: playlist).environment(\.sortedBy, order.order)
                     }
                     .modifier(AfterCover())
@@ -306,7 +307,7 @@ struct PlaylistPage: View {
         .modifier(FindInPage(text: $find, prompt: say("Find in Playlist")))
     }
 
-    private func tools(_ playlist: Item?, words: Bool) -> some View {
+    private func tools(_ playlist: Item?, _ tracks: [Item], words: Bool) -> some View {
         HStack(spacing: 8) {
             if let playlist, !playlist.smart, store.canEdit {
                 Group {
@@ -318,7 +319,7 @@ struct PlaylistPage: View {
             }
             Spacer(minLength: 0)
             // Also with a single song: a button that comes and goes with the songs is one you go looking for.
-            RatingFilterMenu(filter: $filter)
+            MusicFilterButton(filter: $filter, items: tracks, kind: .track)
             SortMenu(sorting: $order, options: SortOrder.options(for: .track))
         }
     }
@@ -333,7 +334,7 @@ struct PlaylistPage: View {
 
 #if os(iOS)
 /// The artist's picture across the whole page. It gives a little when you pull, trails behind when you scroll, and the name sits on it.
-private struct ArtistHero: View {
+struct ArtistHero: View {
     let artist: Item?
     let name: String
     let cover: String?

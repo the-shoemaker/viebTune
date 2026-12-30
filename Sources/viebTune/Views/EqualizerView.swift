@@ -1,15 +1,30 @@
 import SwiftUI
 
+private extension Equalizer {
+    /// Every change you make by hand goes through here, so that ⌘Z takes back one after the other.
+    func change(_ undo: UndoManager?, _ animation: Animation = .smooth(duration: 0.4), _ change: () -> Void) {
+        let before = state
+        withAnimation(animation, change)
+        remember(before, in: undo)
+    }
+    func remember(_ before: State, in undo: UndoManager?) {
+        remember(before, in: undo) { back in Haptics.drop(); withAnimation(.spring(response: 0.35, dampingFraction: 0.8), back) }
+    }
+}
+
 struct EqualizerPage: View {
     @Bindable private var eq = Equalizer.shared
+    @Environment(\.undoManager) private var undo
     @State private var naming = false
     @State private var name = ""
     @State private var renamed: Equalizer.Preset?
     @State private var asked: Question?
 
-    private func choose(_ preset: Equalizer.Preset) { Haptics.tick(); withAnimation(.smooth(duration: 0.4)) { eq.use(preset) } }
+    private func choose(_ preset: Equalizer.Preset) { Haptics.tick(); eq.change(undo) { eq.use(preset) } }
     private func list(_ presets: [Equalizer.Preset]) -> some View {
         ForEach(presets) { preset in Toggle(preset.title, isOn: Binding(get: { eq.current == preset }, set: { _ in choose(preset) })) }
+            // In a menu, the switch of the settings' rows would only be grey text.
+            .toggleStyle(.automatic)
     }
 
     private var title: String { eq.current?.title ?? say("Your Own") }
@@ -55,35 +70,37 @@ struct EqualizerPage: View {
         }
     }
 
+    /// Beside the selector, once the sound is your own.
+    @ViewBuilder private var keeping: some View {
+        if let preset = eq.changed { Button("Update") { update(preset) }.help("Update “\(preset.name)”").accessibilityLabel("Update “\(preset.name)”") }
+        Button("Save…", action: save).help("Save as Preset…").accessibilityLabel("Save as Preset…")
+    }
+
     var body: some View {
         PartPage("Equalizer") {
             PartCard {
                 Switch("Equalizer", isOn: $eq.isOn.animation(.smooth(duration: 0.3))).spot("Equalizer")
-                LabeledContent("Preset") { selector }.spot("Preset")
-                if eq.current == nil {
-                    HStack(spacing: 16) {
-                        Button("Save as Preset…", action: save)
-                        if let preset = eq.changed { Button("Update “\(preset.name)”") { update(preset) }.lineLimit(1) }
-                        Spacer(minLength: 0)
-                    }
-                    #if os(iOS)
-                    .buttonStyle(.borderless)
-                    #endif
-                    .spot("Save as Preset…")
+                LabeledContent("Preset") {
+                    // Always there, so that nothing moves when they come.
+                    keeping.opacity(eq.current == nil ? 1 : 0).disabled(eq.current != nil).accessibilityHidden(eq.current != nil).animation(.smooth(duration: 0.25), value: eq.current == nil)
+                    selector
                 }
+                .spot("Preset")
             }
             VStack(alignment: .leading, spacing: 8) {
                 PartCard { EqualizerCurve().padding(.vertical, 8) }
                 HStack(alignment: .firstTextBaseline) {
                     Text(Platform.isTouch ? "Drag the dots. Tap one twice to reset it." : "Drag the dots. Double-click one to reset it.").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Reset All") { choose(Equalizer.flat) }.buttonStyle(.plain).disabled(eq.current == Equalizer.flat).padding(6).contentShape(Rectangle()).spot("Reset All").padding(-6)
+                    Button("Reset All") { Haptics.tick(); eq.change(undo) { eq.reset() } }.buttonStyle(.plain).disabled(eq.current == Equalizer.flat).padding(6).contentShape(Rectangle()).spot("Reset All").padding(-6)
                 }
                 .font(.partSmall).padding(.horizontal, PartStyle.inset)
             }
             if !eq.own.isEmpty { PartCard("Saved Presets") { ForEach(eq.own) { saved($0).spot("preset/" + $0.id) } } }
         }
         .asks($asked)
+        // On another page, nobody would see what ⌘Z changes.
+        .onDisappear { undo?.removeAllActions(withTarget: eq) }
         .alert(renamed == nil ? "Save Preset" : "Rename Preset", isPresented: $naming) {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
@@ -121,7 +138,11 @@ private struct EqualizerCurve: View {
     @Environment(\.colorScheme) private var scheme
     @State private var dragging: Int?
     @State private var hovering: Int?
-    @State private var start = 0.0
+    @State private var before: Equalizer.State?
+    /// Let go with Escape, while the mouse is still down.
+    @State private var cancelled = false
+    @GestureState private var touching = false
+    @Environment(\.undoManager) private var undo
     private let height: CGFloat = 210
     private let knob: CGFloat = Platform.name == "iOS" ? 24 : 18
 
@@ -154,15 +175,17 @@ private struct EqualizerCurve: View {
                             }
                             .contentShape(Touch(y: y(eq.bands[i]), all: Platform.name != "iOS"))
                             .onHover { hovering = $0 ? i : hovering == i ? nil : hovering }
-                            .onTapGesture(count: 2) { Haptics.drop(); withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { eq.bands[i] = 0 } }
+                            .onTapGesture(count: 2) { Haptics.drop(); eq.change(undo, .spring(response: 0.35, dampingFraction: 0.75)) { eq.bands[i] = 0 } }
                             .highPriorityGesture(drag(i))
                             .offset(x: step * CGFloat(i))
                             .accessibilityElement().accessibilityLabel("\(Self.label(Equalizer.frequencies[i])) hertz").accessibilityValue("\(eq.bands[i].formatted(.number.precision(.fractionLength(1)))) decibels")
-                            .accessibilityAdjustableAction { eq.bands[i] = min(max(eq.bands[i] + ($0 == .increment ? 1 : -1), -12), 12) }
+                            .accessibilityAdjustableAction { way in eq.change(undo) { eq.bands[i] = min(max(eq.bands[i] + (way == .increment ? 1 : -1), -12), 12) } }
                     }
                 }
                 .animation(.spring(response: 0.25, dampingFraction: 0.75), value: dragging)
                 .animation(.easeOut(duration: 0.15), value: hovering)
+                .onChange(of: touching) { if !touching { letGo() } }
+                .onDisappear { letGo() }
             }
             .frame(height: height)
             HStack(spacing: 0) {
@@ -174,8 +197,15 @@ private struct EqualizerCurve: View {
 
     private func drag(_ i: Int) -> some Gesture {
         DragGesture(minimumDistance: 2)
+            .updating($touching) { _, state, _ in state = true }
             .onChanged { value in
-                if dragging == nil { dragging = i; start = eq.bands[i]; Haptics.lift(); if !eq.isOn { withAnimation { eq.isOn = true } } }
+                guard !cancelled else { return }
+                if dragging == nil {
+                    dragging = i; before = eq.state; Haptics.lift()
+                    DragCancel.shared.began(putBack)
+                    if !eq.isOn { withAnimation { eq.isOn = true } }
+                }
+                guard dragging == i, let start = before?.bands[i] else { return }
                 var new = min(max(start - Double(value.translation.height / (height - knob)) * 24, -12), 12)
                 // The middle holds on a little.
                 if abs(new) < 0.5 { new = 0 }
@@ -185,7 +215,23 @@ private struct EqualizerCurve: View {
                 if new == 0 || abs(new) == 12 { Haptics.tick() }
                 eq.bands[i] = new
             }
-            .onEnded { _ in dragging = nil }
+            .onEnded { _ in letGo() }
+    }
+
+    private func letGo() {
+        cancelled = false
+        guard dragging != nil else { return }
+        DragCancel.shared.ended()
+        if let before { eq.remember(before, in: undo) }
+        dragging = nil; before = nil
+    }
+
+    /// Escape: as if it had never been touched.
+    private func putBack() {
+        guard dragging != nil, let old = before else { return }
+        cancelled = true; dragging = nil; before = nil
+        Haptics.drop()
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { eq.restore(old) }
     }
 
     /// Touch: only around the dot, so the page still scrolls.

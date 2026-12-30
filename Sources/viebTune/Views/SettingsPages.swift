@@ -76,6 +76,19 @@ private struct SettingsMotion: ViewModifier {
     }
 }
 
+#if os(macOS)
+private struct MenuBarCardSettings: View {
+    @Bindable private var menu = MenuBarPlayer.shared
+    var body: some View {
+        PartCard(note: "A small player that opens from the menu bar, also while the window is closed.") {
+            Switch("Player in the Menu Bar", isOn: $menu.isOn).spot("Player in the Menu Bar")
+            if menu.isOn { Switch("Song Title Beside It", isOn: $menu.showsTitle).spot("Song Title Beside It") }
+        }
+        .animation(.smooth(duration: 0.32), value: menu.isOn)
+    }
+}
+#endif
+
 /// What concerns the app as a whole.
 struct GeneralPage: View {
     @AppStorage("haptics") private var haptics = true
@@ -84,10 +97,13 @@ struct GeneralPage: View {
     var body: some View {
         PartPage("General") {
             PartCard { Switch("Haptic Feedback", isOn: $haptics).spot("Haptic Feedback") }
+            #if os(macOS)
+            MenuBarCardSettings()
+            #endif
             PartCard(note: "Once a day at most, \(AppInfo.name) looks on nsbmedia.ch for an important update or a big new feature. Nothing about you or your music is sent.") {
                 Switch("Look for Notices", isOn: $notices).spot("Look for Notices")
             }
-            PartCard { PartLink("Show Welcome Again") { AppScreens.shared.show(.welcome) }.spot("Show Welcome Again") }
+            PartWelcomeAgain { AppScreens.shared.show(.welcome) }.environmentObject(AppSettings.nav)
         }
     }
 }

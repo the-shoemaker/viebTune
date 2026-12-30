@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Several songs of a list, chosen to do something with all of them. On the Mac with a click, ⌘ and ⇧, on touch screens after Select in a song's menu.
+/// Several songs of a list, chosen to do something with all of them. On the Mac with a click, ⌘ and ⇧, on touch screens with two fingers across the list, or after Select in a song's menu.
 @MainActor @Observable
 final class SongSelection {
     static let shared = SongSelection()
@@ -30,7 +30,30 @@ final class SongSelection {
         if ids.isEmpty { clear() }
     }
     func chooseAll() { Haptics.tick(); ids = Set(all.map(\.id)) }
-    func clear() { guard list != nil else { return }; list = nil; all = []; ids = []; playlist = nil; anchor = nil }
+    func clear() { guard list != nil else { return }; list = nil; all = []; ids = []; playlist = nil; anchor = nil
+        #if os(iOS)
+        sweep = nil
+        #endif
+    }
+
+    #if os(iOS)
+    /// Two fingers on their way over the list: what was chosen before, and whether they choose or take out.
+    private var sweep: (from: String, to: String, before: Set<String>, adds: Bool)?
+    var sweepable: [Song] { sweep == nil ? [] : all }
+    func beginSweep(_ id: String, in list: UUID, of all: [Song], playlist: Item?) {
+        if self.list != list { begin(id, in: list, of: all, playlist: playlist); sweep = (id, id, [], true); return }
+        sweep = (id, "", ids, !ids.contains(id))
+        sweep(to: id)
+    }
+    func sweep(to id: String) {
+        guard let now = sweep, now.to != id, let a = all.firstIndex(where: { $0.id == now.from }), let b = all.firstIndex(where: { $0.id == id }) else { return }
+        Haptics.tick()
+        let between = all[min(a, b)...max(a, b)].map(\.id)
+        ids = now.adds ? now.before.union(between) : now.before.subtracting(between)
+        sweep?.to = id
+    }
+    func endSweep() { guard let last = sweep?.to else { return }; sweep = nil; anchor = last; if ids.isEmpty { clear() } }
+    #endif
 
     /// The list looks different now: what's gone from it can't stay chosen.
     func changed(_ list: UUID, to new: [Song]) {

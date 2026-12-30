@@ -15,13 +15,16 @@ struct PlayerBar: View, Animatable {
     /// What there's no room for makes itself small little by little, the less important first.
     private func room(_ from: CGFloat, _ to: CGFloat) -> CGFloat { let x = min(max((width - from) / (to - from), 0), 1); return x * x * (3 - 2 * x) }
 
+    /// The timeline stays in the middle and goes almost up to the buttons on the right: they're 194 wide, 42 of it for karaoke.
+    private var timeline: CGFloat { min(max(width - 60 - 2 * (152 + 42 * room(460, 510) + 24), 150), 400) }
+
     var body: some View {
         // The song on the left, the controls with their timeline in the middle, the rest on the right.
         HStack(spacing: 14) {
             nowPlaying.frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 1) {
                 Transport(scale: 0.84, spacing: 3, roomForSkips: room(590, 660), roomForEnds: room(520, 580)).matchedGeometryEffect(id: "transport", in: space, properties: .position)
-                Scrubber().opacity(player.track == nil ? 0.4 : 1).frame(width: min(max((width - 380) * 0.5, 150), 340))
+                Scrubber().opacity(player.track == nil ? 0.4 : 1).frame(width: timeline)
             }
             HStack(spacing: 0) {
                 TransportButton(symbol: "quote.bubble", label: say("Lyrics"), size: 14, active: nav.panel == .lyrics, raised: true) { nav.toggleLyrics() }
@@ -47,7 +50,7 @@ struct PlayerBar: View, Animatable {
     private var nowPlaying: some View {
         HStack(spacing: 11) {
             Button { nav.showStage(true) } label: {
-                Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 160, shape: .rounded(8)) }.matchedGeometryEffect(id: "cover", in: space).frame(width: 46, height: 46)
+                Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 160, shape: .rounded(8)) }.tellsWhySilent(radius: 8).modifier(CoverPlace(id: "bar", space: space)).frame(width: 46, height: 46)
             }
             .buttonStyle(.plain)
             .disabled(player.track == nil)

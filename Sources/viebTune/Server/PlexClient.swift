@@ -307,8 +307,9 @@ struct PlexClient: MusicClient {
     func tracks(ofAlbum id: String) async throws -> [Item] { try await items("/library/metadata/\(id)/children").filter { $0.kind == .track } }
 
     func item(_ id: String) async throws -> Item? {
-        try await container("/library/metadata/\(id)").records("Metadata").first?.item
+        try await record(of: id)?.item
     }
+    func record(of id: String) async throws -> PlexRecord? { try await container("/library/metadata/\(id)").records("Metadata").first }
 
     func albums(ofArtist id: String, library: String) async throws -> [Item] {
         try await items("/library/sections/\(library)/all", [("type", "9"), ("artist.id", id)])

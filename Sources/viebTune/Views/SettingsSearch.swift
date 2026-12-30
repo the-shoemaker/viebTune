@@ -18,18 +18,23 @@ extension AppSettings {
 
         page("General", "general", "app, basics, start, preferences, options, other, Grundlagen, Allgemeines")
         add("general", nil, "Haptic Feedback", "Haptic Feedback", "vibration, vibrate, taptic, trackpad, buzz, Vibrieren, Rückmeldung")
+        #if os(macOS)
+        let inMenuBar: Needed = ("Player in the Menu Bar", "Player in the Menu Bar", MenuBarPlayer.shared.isOn)
+        add("general", nil, "Player in the Menu Bar", "Player in the Menu Bar", "mini player, small player, status bar, menubar, top of the screen, tray, icon, controls, Menüleiste, kleiner Player")
+        add("general", nil, "Song Title Beside It", "Song Title Beside It", "menu bar, song name, title, text, width, Menüleiste, Songtitel", needs: [inMenuBar])
+        #endif
         add("general", nil, "Look for Notices", "Look for Notices", "news, announcements, updates, new version, messages, nsbmedia, check automatically, privacy, connection, Neuigkeiten, Mitteilungen, Aktualisierung, Datenschutz")
-        add("general", nil, "Show Welcome Again", "Show Welcome Again", "welcome screen, introduction, intro, tour, first start, onboarding, Willkommen, Einführung, Begrüssung")
+        add("general", nil, "Show Welcome Again", "welcome", "welcome screen, introduction, intro, tour, first start, onboarding, Willkommen, Einführung, Begrüssung")
 
         page("Servers", "library", "plex, jellyfin, account, login, log in, sign in, password, media server, libraries, music folder, source, connect, navidrome, subsonic, Konto, Anmeldung, anmelden, Passwort, Mediathek, Bibliothek, Quelle, verbinden")
         if store.plexUsers.count > 1 { for user in store.plexUsers { add("library", "Plex User", .ready(user.name), "user/" + user.id, "switch user, change user, profile, person, plex home, family, who is listening, Benutzer wechseln, Profil, Familie") } }
         for server in store.servers {
             for library in store.libraries[server.id] ?? [] { add("library", .ready(server.name), .ready(library.title), "library/" + server.id + "/" + library.id, "library, show library, hide library, music library, Mediathek, Bibliothek") }
-            if server.kind == .jellyfin { add("library", .ready(server.name), "Sign Out…", "signout/" + server.id, "log out, logout, disconnect, remove server, jellyfin, abmelden, Server entfernen, trennen") }
+            if server.kind == .jellyfin { add("library", .ready(server.name), "Sign Out of This Server", "signout/" + server.id, "log out, logout, disconnect, remove server, jellyfin, abmelden, Server entfernen, trennen") }
         }
-        if store.hasPlex { add("library", nil, "Sign Out of Plex…", "Sign Out of Plex…", "log out, logout, disconnect, remove account, abmelden, Konto entfernen, trennen") }
-        else { add("library", nil, "Sign In with Plex…", "Sign In with Plex…", "log in, login, connect, plex account, anmelden, verbinden, Konto") }
-        add("library", nil, "Add Jellyfin Server…", "Add Jellyfin Server…", "connect server, new server, another server, address, log in, emby, Server hinzufügen, neuer Server, Adresse, anmelden")
+        if store.hasPlex { add("library", nil, "Sign Out of Plex", "Sign Out of Plex", "log out, logout, disconnect, remove account, abmelden, Konto entfernen, trennen") }
+        else { add("library", nil, "Sign In with Plex", "Sign In with Plex", "log in, login, connect, plex account, anmelden, verbinden, Konto") }
+        add("library", nil, "Add Jellyfin Server", "Add Jellyfin Server", "connect server, new server, another server, address, log in, emby, Server hinzufügen, neuer Server, Adresse, anmelden")
         add("library", nil, "Reload Library", "Reload Library", "refresh, rescan, scan, update, sync, missing albums, new music not showing, new songs, neu laden, aktualisieren, fehlende Alben, neue Musik")
 
         #if !STORE
@@ -43,7 +48,7 @@ extension AppSettings {
             add("requests", "Lidarr", "Sign In with Browser", "Sign In with Browser", "cloudflare, access, log in, login, anmelden")
             add("requests", "Lidarr", "Client ID", "Client ID", forToken)
             add("requests", "Lidarr", "Client Secret", "Client Secret", forToken)
-            add("requests", "Lidarr", "Disconnect", "Disconnect", "remove lidarr, unlink, sign out, log out, entfernen, abmelden")
+            add("requests", "Lidarr", "Disconnect Lidarr", "Disconnect", "remove lidarr, unlink, sign out, log out, entfernen, abmelden")
         } else {
             add("requests", "Lidarr", "Address", "Address", "lidarr server, url, host, port")
             add("requests", "Lidarr", "Status", "Status", "lidarr version, connected, connection, is it working, verbunden, Verbindung")
@@ -52,8 +57,8 @@ extension AppSettings {
                 add("requests", "New Requests", "Quality", "requests/Quality", "quality profile, flac, mp3, lossless, request quality, Qualitätsprofil, verlustfrei")
                 add("requests", "New Requests", "Releases", "Releases", "metadata profile, singles, eps, live albums, compilations, Metadatenprofil, Livealben")
             }
-            add("requests", "Lidarr", "Check Again", "Check Again", "test connection, refresh, retry, reconnect, Verbindung testen, neu verbinden")
-            add("requests", "Lidarr", "Disconnect", "Disconnect", "remove lidarr, unlink, sign out, log out, entfernen, abmelden")
+            add("requests", "Lidarr", "Check Connection", "Check Again", "test connection, refresh, retry, reconnect, Verbindung testen, neu verbinden")
+            add("requests", "Lidarr", "Disconnect Lidarr", "Disconnect", "remove lidarr, unlink, sign out, log out, entfernen, abmelden")
         }
         #endif
 
@@ -82,7 +87,7 @@ extension AppSettings {
         page("Equalizer", "equalizer", "eq, equaliser, sound, bass, treble, tone, frequencies, bands, Klang, Höhen, Tiefen, Frequenzen")
         add("equalizer", nil, "Equalizer", "Equalizer", "eq, turn on equalizer, sound, bass, treble, tone, Klang, Höhen, einschalten")
         add("equalizer", nil, "Preset", "Preset", "sound profile, bass boost, headphones, speakers, airpods, earbuds, rock, pop, Klangprofil, Kopfhörer, Lautsprecher, \(sounds)")
-        if eq.current == nil { add("equalizer", nil, "Save as Preset…", "Save as Preset…", "own preset, custom preset, new preset, keep sound, eigene Voreinstellung, Klang speichern") }
+        if eq.current == nil { add("equalizer", nil, "Save as Preset…", "Preset", "own preset, custom preset, new preset, keep sound, eigene Voreinstellung, Klang speichern") }
         add("equalizer", nil, "Reset All", "Reset All", "reset equalizer, flat, bands, back to normal, neutral, default, frequencies, hz, zurücksetzen, normal, Standard, Frequenzen")
         for preset in eq.own { add("equalizer", "Saved Presets", .ready(preset.name), "preset/" + preset.id, "own preset, custom preset, eigene Voreinstellung") }
 

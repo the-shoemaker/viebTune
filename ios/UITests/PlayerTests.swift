@@ -121,7 +121,7 @@ extension PlayerTests {
     /// How it lands: for looking at the film, slowly and with a flick, on dark and light pages.
     func testLanding() {
         for look in ["dark", "light"] {
-            open("play", arguments: ["-look", look])
+            open("play", arguments: ["-look", look, "-filmDot", "YES"])
             XCTAssert(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Neon Tides'")).firstMatch.waitForExistence(timeout: 20)); pause(2)
             for speed in [600.0, 1500, 3500] {
                 at(0.35, 0.868).tap(); pause(1.2)
@@ -132,5 +132,20 @@ extension PlayerTests {
             }
             picture("after, \(look)")
         }
+    }
+
+    /// Everything about a song: from the big player's menu, half high, then the whole of it, and away with one pull.
+    func testInfo() {
+        open("play album:200"); pause(4)
+        at(0.35, 0.868).tap(); pause(1.2); XCTAssert(isOpen, "open")
+        app.buttons["More"].firstMatch.tap(); pause(1); picture("menu")
+        let info = app.buttons["Song Info"].firstMatch
+        XCTAssert(info.waitForExistence(timeout: 3), "it's in the menu"); info.tap(); pause(2); picture("half")
+        XCTAssert(app.staticTexts["What You Hear"].firstMatch.exists)
+        drag(from: (0.5, 0.6), to: (0.5, 0.15)); pause(1.2); picture("whole")
+        drag(from: (0.5, 0.8), to: (0.5, 0.2)); pause(1.2); picture("end")
+        drag(from: (0.5, 0.52), to: (0.5, 0.95)); pause(1)
+        if app.staticTexts["What You Hear"].firstMatch.exists { drag(from: (0.5, 0.52), to: (0.5, 0.98), speed: 2500); pause(1.2) }
+        XCTAssertFalse(app.staticTexts["What You Hear"].firstMatch.exists, "gone"); XCTAssert(isOpen, "the player is still there"); picture("after")
     }
 }

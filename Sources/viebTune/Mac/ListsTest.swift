@@ -112,8 +112,8 @@ extension DevTools {
         Navigator.shared.path = []
         store.createPlaylist("Evening")
         check("created empty", await until { list("Evening") != nil && (list("Evening")?.count ?? 0) == 0 }, "\(list("Evening")?.count ?? -1)")
-        check("opens the empty one", await until { Navigator.shared.path.last == list("Evening").map { .playlist(id: $0.ratingKey) } }, "\(Navigator.shared.path)")
-        Navigator.shared.path = []
+        check("opens the empty one", await until { let page = list("Evening").map { Route.playlist(id: $0.ratingKey) }; return page != nil && (Navigator.shared.section == page || Navigator.shared.path.last == page) }, "\(Navigator.shared.section as Any) \(Navigator.shared.path)")
+        Navigator.shared.path = []; Navigator.shared.section = .home
 
         // Adding.
         store.add([more[0]], to: list("Evening")!)
@@ -176,8 +176,17 @@ extension DevTools {
             check("collection renamed", await until { store.collections?.contains { $0.title == "Sunny Days" } == true }, store.notice ?? "")
             if let set = store.collections?.first(where: { $0.title == "Sunny Days" }) { store.delete(set); check("collection deleted", await until { store.collections?.contains { $0.title == "Sunny Days" } == false }) }
         }
+        // Deleted while you're on it, from the sidebar or on top of another page: you're back where you were.
+        let nav = Navigator.shared
+        nav.section = .albums
+        if let other = list("Morning Coffee") {
+            nav.choose(.playlist(id: other.ratingKey)); store.delete(other)
+            check("back on the page before", await until { nav.section == .albums && nav.path.isEmpty }, "\(nav.section as Any) \(nav.path)")
+        }
         let gone = list("Evening")!
+        nav.open(.playlist(id: gone.ratingKey))
         store.delete(gone)
+        check("the page on top is gone too", await until { nav.section == .albums && nav.path.isEmpty }, "\(nav.path)")
         check("playlist deleted", await until { list("Evening") == nil })
         check("no longer among the recent ones", await until { !store.recentPlaylists.contains(gone.ratingKey) }, "\(store.recentPlaylists)")
 

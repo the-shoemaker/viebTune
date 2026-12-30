@@ -65,6 +65,11 @@ void vo_ring_set_playing(VORing *ring, bool playing);
 void vo_ring_render(VORing *ring, float *left, float *right, int frames);
 /// Loudness of six bands of what's being heard, bass first, 0...1.
 void vo_ring_levels(const VORing *ring, float *out);
+/// How many frames have to be there before anything is heard, after a flush and after running dry. 0: whatever is there plays.
+/// Lowering it lets go of what's held back already.
+void vo_ring_set_patience(VORing *ring, int frames);
+/// Holding back what's there until there's enough of it.
+bool vo_ring_holding(const VORing *ring);
 /// Applies a pending flush while the audio engine isn't running.
 void vo_ring_settle(VORing *ring);
 

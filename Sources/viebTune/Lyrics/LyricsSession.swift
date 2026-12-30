@@ -74,7 +74,8 @@ final class LyricsWindowState: ObservableObject {
         func on(_ name: Notification.Name, _ action: @escaping @MainActor (NSWindow) -> Void) {
             center.addObserver(forName: name, object: nil, queue: .main) { note in
                 nonisolated(unsafe) let window = note.object as? NSWindow
-                MainActor.assumeIsolated { if let window, window.styleMask.contains(.resizable) { action(window) } }
+                // Only the window with the lyrics. Once closed, the settings or a file dialog aren't visible either, and the light stood still.
+                MainActor.assumeIsolated { if let window, window.identifier?.rawValue.hasPrefix("main") == true { action(window) } }
             }
         }
         on(NSWindow.didChangeOcclusionStateNotification) { self.isVisible = $0.occlusionState.contains(.visible) }

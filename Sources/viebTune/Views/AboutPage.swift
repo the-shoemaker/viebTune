@@ -7,7 +7,7 @@ extension AppInfo {
         version: version, build: build, privacy: privacyParts, policy: privacy, credits: works,
         releases: Release.all.map { release in
             func notes(_ kind: Release.Kind) -> [String] { release.groups.filter { $0.kind == kind }.flatMap(\.notes).map(Release.told) }
-            return .init(release.version, day: String(format: "%04d-%02d-%02d", release.day.0, release.day.1, release.day.2), headline: Release.told(release.headline), new: notes(.new), better: notes(.better), fixed: notes(.fixed))
+            return .init(release.version, day: String(format: "%04d-%02d-%02d %02d:%02d", release.day.0, release.day.1, release.day.2, release.time.0, release.time.1), headline: Release.told(release.headline), new: notes(.new), better: notes(.better), fixed: notes(.fixed))
         },
         support: support, source: home,
         logo: { AnyView(Record().frame(width: 132, height: 132).padding(.vertical, 8)) })

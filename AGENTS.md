@@ -5,6 +5,7 @@ A music player for Plex and Jellyfin, for macOS and iPhone, in SwiftUI. How to b
 ## Rules
 
 - `Sources/viebTune/Parts` is shared with other apps and copied in from outside. Don't change it here.
+- Where a list ends: right up to a real edge (divider, window, card) without a fade. Under a title, field, pinned row or floating button it fades, long and eased, on its way behind that thing (`PartFade`, `PartFadingScroll`). The whole rule: "Where a list ends" in the README of AppParts.
 - Every version has an entry in `Sources/viebTune/App/Releases.swift`. The newest one is the app's version. German texts are in `Resources/de.lproj`; `scripts/texts.py` tells what's missing.
 - Build files go to `~/Library/Caches/viebTune-build`, never into this folder.
 - Try things with the pretend servers in `scripts/dev`, not with a real library.

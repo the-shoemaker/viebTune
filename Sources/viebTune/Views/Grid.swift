@@ -289,14 +289,14 @@ struct CoverSizePreview: View {
 struct ArrangeControls: View {
     @Binding var order: Sorting
     let options: [SortOrder]
-    var filter: Binding<RatingFilter>?
+    var filter: (binding: Binding<PartFilter>, items: [Item], kind: Item.Kind)?
     @State private var sizing = false
     private var nav: Navigator { .shared }
 
     var body: some View {
         let asList = nav.asList
         HStack(spacing: 8) {
-            if let filter { RatingFilterMenu(filter: filter) }
+            if let filter { MusicFilterButton(filter: filter.binding, items: filter.items, kind: filter.kind) }
             SortMenu(sorting: $order, options: options) { if !asList { Divider(); Button("Cover Size…", systemImage: "square.resize") { sizing = true }.menuActionDismissBehavior(.enabled) } }
                 // The grid behind it changes while you slide.
                 .popover(isPresented: $sizing, arrowEdge: .bottom) { CoverSizeSlider().frame(width: 260).padding(18).presentationCompactAdaptation(.popover) }
@@ -529,15 +529,23 @@ struct GridPage: View {
     @State private var sorted: [Item] = []
     @State private var letters: [LetterSection]?
     @State private var find = ""
-    @State private var filter = RatingFilter.all
+    /// Kept for the pages with a memory. The chips under the title show that it's on.
+    @AppStorage private var kept: PartFilter
+    @State private var own = PartFilter()
+    private let remembers: Bool
+    private var filter: PartFilter { remembers ? kept : own }
+    private var filters: Bool { kind == .album || kind == .artist }
 
     init(title: String, items: [Item]?, kind: Item.Kind, emptyText: String = say("Nothing Here Yet"), emptyHint: String? = nil, sort: SortOrder? = nil, memory: String = "") {
         self.title = title; self.items = items; self.kind = kind; self.emptyText = emptyText; self.emptyHint = emptyHint
         // `memory` is what the order is kept under, the same in every language. Pages opened from a shelf start the way the shelf was sorted and share one memory.
         _order = AppStorage(wrappedValue: Sorting(sort ?? .title), sort == nil ? "sort.\(memory)" : "sort.shelf.\(sort!.rawValue)")
+        remembers = sort == nil && !memory.isEmpty
+        _kept = AppStorage(wrappedValue: PartFilter(), "filter.\(memory)")
     }
 
     var body: some View {
+        let chosen = remembers ? $kept : $own
         Group {
             if items == nil { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             else if items?.isEmpty == true { empty }
@@ -549,9 +557,10 @@ struct GridPage: View {
                                 PageHeading(title)
                                 Spacer()
                                 if kind == .playlist { NewPlaylistButton() }
-                                ArrangeControls(order: $order, options: SortOrder.options(for: kind), filter: kind == .album || kind == .artist ? $filter : nil)
+                                ArrangeControls(order: $order, options: SortOrder.options(for: kind), filter: filters ? (chosen, items ?? [], kind) : nil)
                             }
-                            if sorted.isEmpty, !find.isEmpty { NothingFound(text: find) } else if sorted.isEmpty, filter != .all { NoneRated() }
+                            if filters { MusicFilterChips(filter: chosen, kind: kind) }
+                            if sorted.isEmpty, !find.isEmpty { NothingFound(text: find) } else if sorted.isEmpty, filters { PartFilterEmpty(filter: chosen) }
                             Covers(items: sorted, letters: letters).environment(\.sortedBy, order.order)
                                 // The arrows and lines of the rows end well before the letters.
                                 .padding(.trailing, letters != nil && Navigator.shared.asList ? 14 : 0)
@@ -569,7 +578,8 @@ struct GridPage: View {
         .onChange(of: order) { withAnimation(.smooth(duration: 0.3)) { arrange() } }
         .onChange(of: find) { arrange() }
         .onChange(of: filter) { withAnimation(.smooth(duration: 0.3)) { arrange() } }
-        .onChange(of: Extras.shared.ratings) { filter = .all; arrange() }
+        .onChange(of: Extras.shared.ratings) { arrange() }
+        .onChange(of: filter.stamp) { arrange() }
         .modifier(FindInPage(text: $find, prompt: say("Find in \(title)")))
     }
 
@@ -595,11 +605,11 @@ struct GridPage: View {
         let all = items ?? []
         // Sorting thousands of names by hand takes a moment: coming back to a page finds it done.
         // Not by rating, which changes without the list changing.
-        let keeps = order.order != .rating && filter == .all
+        let filters = filters && filter.isOn(kind), keeps = order.order != .rating && !filters
         if keeps, let kept = Arranged.kept.first(where: { $0.order == order && $0.find == find && $0.items == all }) {
             sorted = kept.sorted; letters = kept.letters; return
         }
-        sorted = order.sort(filter.among(all).found(by: find))
+        sorted = order.sort((filters ? filter.among(all, kind) : all).found(by: find))
         letters = LetterSection.parts(of: sorted, by: order.order)
         if keeps { Arranged.keep((all, order, find, sorted, letters)) }
     }

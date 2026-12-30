@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, willFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         Keychain.openWhileLocked()
         TextScale.update()
+        PartSearchField.makePlain()
         Storage.tidyLater()
         return true
     }
@@ -82,9 +83,12 @@ struct RootView: View {
         .tint(accent.color)
         .animation(.smooth(duration: 0.45), value: store.isOpen)
         .preferredColorScheme(store.isOpen ? look.scheme : .dark)
-        .modifier(Prompts(active: !Navigator.shared.stage))
+        .modifier(Prompts(isPage: true))
         .appScreens(.shared)
         .onAppear { store.start(); KeyboardCloser.shared.watch(); AppScreens.welcome() }
+        #if !STORE
+        .onAppear { FilmDot.shared.start() }
+        #endif
     }
 }
 
@@ -192,7 +196,7 @@ private struct Stack<Root: View>: View {
             #endif
             nav.system(sets: new, in: place)
         })) {
-            root.overlay { ButtonsBehind(place: place) }.navigationDestination(for: Route.self) { route in PageView(route: route).background { TellsWhenLeft(route: route, place: place) }.toolbarTitleDisplayMode(.inline).modifier(ZoomIn(route: route)) }
+            root.modifier(TopVeil()).overlay { ButtonsBehind(place: place) }.navigationDestination(for: Route.self) { route in PageView(route: route).modifier(TopVeil(route: route)).background { TellsWhenLeft(route: route, place: place) }.toolbarTitleDisplayMode(.inline).modifier(Settles()).modifier(ZoomIn(route: route)) }
         }
         .environment(\.zoomSpace, space)
         .background { SidebarBeside() }
@@ -203,6 +207,51 @@ private struct Stack<Root: View>: View {
             Color.clear.overlay(alignment: .bottom) { LinearGradient(stops: (0...10).map { i in let x = Double(i) / 10; return .init(color: Color(uiColor: .systemBackground).opacity(x * x * (3 - 2 * x) * 0.9), location: x) }, startPoint: .top, endPoint: .bottom)
                 .frame(height: 210) }
                 .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
+/// A page still growing out of its cover can't be read yet, but already listens: pressed twice in a row, the second one started a song in there
+/// or went on to the artist. Until it's about there, nothing on it can be pressed. Going back works all the time.
+private struct Settles: ViewModifier {
+    @State private var isThere = false
+    func body(content: Content) -> some View {
+        content
+            .overlay { if !isThere { Color.clear.contentShape(Rectangle()).ignoresSafeArea().onTapGesture {}.accessibilityHidden(true) } }
+            .task { try? await Task.sleep(for: .seconds(0.4)); isThere = true }
+    }
+}
+
+/// What scrolls up under the title blurs and fades there, long and soft. Part of the page itself: the system's own edge belongs to the bar,
+/// is lower while a page flies back to its cover, and only jumps to its full height once that one has landed.
+private struct TopVeil: ViewModifier {
+    var route: Route?
+    @State private var strength = 0.0
+
+    /// How far the page scrolls before the veil comes. An artist's picture reaches up to the top.
+    private var start: CGFloat { if case .artist = route { ArtistHero.height - 190 } else { 0 } }
+    /// Genres, moods and styles have their switch in the bar, and an edge of their own for it.
+    private var isOff: Bool {
+        if case .tags = route { true } else { false }
+    }
+
+    func body(content: Content) -> some View {
+        if isOff { content } else {
+            let start = start
+            content
+                .scrollEdgeEffectHidden(true, for: .top)
+                .onScrollGeometryChange(for: Double.self) { min(max(($0.contentOffset.y + $0.contentInsets.top - start) / 40, 0), 1) } action: { strength = $1 }
+                .overlay {
+                    GeometryReader { geo in
+                        let top = geo.safeAreaInsets.top
+                        // The material alone is a grey band on a black page.
+                        Rectangle().fill(.ultraThinMaterial).overlay { Color(uiColor: .systemBackground).opacity(0.45) }
+                            .mask { VStack(spacing: 0) { Color.black.frame(height: top * 0.3); PartFade.edge(.bottom) } }
+                            .frame(height: top + 44).offset(y: -top)
+                            .opacity(strength)
+                    }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
         }
     }
 }
@@ -659,7 +708,7 @@ struct MiniPlayer: View {
     private var song: some View {
         let cover = card.small.width
         return HStack(spacing: 10) {
-            Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 160, shape: .rounded(card.smallRadius)) }.frame(width: cover, height: cover)
+            Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 160, shape: .rounded(card.smallRadius)) }.tellsWhySilent(radius: card.smallRadius).frame(width: cover, height: cover)
                 .opacity(isCopy ? 0 : 1) // The big one's cover is on its way to this place.
             Melting(key: player.track?.id) { VStack(alignment: .leading, spacing: 0) {
                 Text(player.track?.title ?? say("Not Playing")).font(.system(size: 14, weight: .semibold))
@@ -705,7 +754,7 @@ struct NowPlaying: View {
         .tint(.white)
         .environment(\.colorScheme, .dark)
         .overlay(alignment: .bottom) { Notice().padding(.bottom, 150) }
-        .modifier(Prompts(active: true))
+        .modifier(Prompts())
         .persistentSystemOverlays(nav.panel == .lyrics ? .hidden : .automatic)
         .onChange(of: staysOn == .always || (staysOn == .lyrics && nav.panel == .lyrics), initial: true) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
@@ -805,6 +854,7 @@ struct NowPlaying: View {
 
     private func artwork(radius: CGFloat, small: Bool = false) -> some View {
         Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 1200, shape: .rounded(0)) }
+            .tellsWhySilent()
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
             // As deep as the cover is big: the large one's shadow would drown a small one.
             .shadow(color: .black.opacity(small ? 0.18 : 0.35), radius: small ? 6 : 18, y: small ? 3 : 10)

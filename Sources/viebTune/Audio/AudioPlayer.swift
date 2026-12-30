@@ -75,6 +75,11 @@ final class AudioPlayer: @unchecked Sendable {
     private var wantsToPlay = false
     private var pendingPosition: Double = 0
     private var stalled = false
+    /// Seconds of music that have to be there before it goes on, once it has run dry. More each time that happens.
+    private var reserve = AudioPlayer.firstReserve
+    private static let firstReserve = 2.5, mostReserve = 9.0
+    /// To start with, a little is enough. It keeps the first note from being torn apart, and nobody hears the difference.
+    private static let toStart = 0.3
     private var lost: (item: AudioItem, position: Double)?
     /// The song being decoded (it runs ahead of the one being heard).
     private var decoding: AudioItem?
@@ -217,6 +222,7 @@ final class AudioPlayer: @unchecked Sendable {
             let old = sources.filter { !keep.contains($0.key) }.map(\.value)
             sources = sources.filter { keep.contains($0.key) }
             segments = []
+            reserve = Self.firstReserve
             announced = nil
             next = upcoming
             endFrame = nil
@@ -231,6 +237,7 @@ final class AudioPlayer: @unchecked Sendable {
         old.forEach { $0.cancel() }
         kept?.interrupt()
         wake.signal()
+        vo_ring_set_patience(ring, Int32(Self.toStart * Double(Self.rate)))
         vo_ring_flush(ring)
         if !engine.isRunning { vo_ring_settle(ring) }
         vo_ring_set_playing(ring, play)
@@ -493,14 +500,17 @@ final class AudioPlayer: @unchecked Sendable {
                 segments.removeAll { $0.start < segment.start }
                 events.append(.started(segment.id, segment.details, duration: segment.duration))
             }
-            let dry = vo_ring_played(ring) >= vo_ring_written(ring)
+            let dry = vo_ring_played(ring) >= vo_ring_written(ring) || vo_ring_holding(ring)
             if let end = endFrame, vo_ring_played(ring) >= end {
                 endFrame = nil
                 wantsToPlay = false
                 events.append(.ended)
             }
             let nowStalled = dry && wantsToPlay && endFrame == nil && lost == nil && events.isEmpty
-            if nowStalled != stalled { stalled = nowStalled; events.append(.stalled(nowStalled)) }
+            if nowStalled != stalled {
+                stalled = nowStalled; events.append(.stalled(nowStalled))
+                if nowStalled, let segment = currentSegment(), vo_ring_played(ring) - segment.start > Int64(Self.rate) { reserve = min(reserve * 1.6, Self.mostReserve) }
+            }
         }
         for event in events { onEvent?(event) }
     }
@@ -517,7 +527,8 @@ final class AudioPlayer: @unchecked Sendable {
     private func source(for item: AudioItem, url: URL? = nil) -> StreamSource {
         lock.withLock {
             // One that gave up gets another chance when its song's turn comes.
-            if url == nil, let existing = sources[item.id], existing.isUsable { return existing }
+            // But not if it's to be another version of the song now, a smaller one for a slow connection.
+            if url == nil, let existing = sources[item.id], existing.isUsable, existing.name == nil || existing.name == item.cacheName { return existing }
             // Already being downloaded ahead of time: carry on with that.
             let early = url == nil ? item.cacheName.flatMap(Preloader.shared.take).flatMap { $0.isUsable ? $0 : nil } : nil
             let source = early ?? StreamSource(url: url ?? item.url, others: url == nil ? item.others : [], headers: item.headers, cacheName: url == nil ? item.cacheName : nil, converted: url != nil || item.converted, least: url == nil ? item.least : 0)
@@ -675,24 +686,29 @@ final class AudioPlayer: @unchecked Sendable {
                 }
                 if offset > 0, !decoder.seek(offset) { offset = 0 }
                 reader = SongReader(decoder)
+                patient(Self.toStart, run)
                 guard mark(Segment(id: item.id, start: vo_ring_written(ring), offset: offset, details: about, duration: decoder.duration), run: run) else { return }
             }
 
             // The end of the song is kept back for a mix with the next one.
             var tail = Clip()
             let length = decoder.duration
+            var given = 0
             do {
                 while true {
                     let frames = try reader.read(left, right, frames: chunk)
                     if frames == 0 { break }
                     let reach = min(Transition.current.reach, length / 3)
                     if reach > 3, offset + reader.position / Double(Self.rate) > length - reach {
+                        patient(0, run)
                         reader.withVoices { tail.append(left, right, frames, voices: $0) }
                         // Started close to the end: playing comes first.
                         while buffered < 2, tail.count > chunk { try emit(tail[0..<chunk], run: run); tail.removeFirst(chunk) }
                     } else {
                         if tail.count > 0 { try emit(tail, run: run); tail = Clip() }
                         try reader.withVoices { try emit(left, right, frames, voices: $0, run: run) }
+                        given += frames
+                        if given > Self.rate { patient(nil, run) }
                     }
                 }
             } catch is Superseded {
@@ -712,6 +728,7 @@ final class AudioPlayer: @unchecked Sendable {
             } catch { return }
 
             // Finished decoding. Continue with the next song as soon as one is known.
+            patient(0, run)
             lock.withLock { if generation == run { endFrame = vo_ring_written(ring) } }
             while true {
                 guard current(run) else { return }
@@ -783,7 +800,14 @@ final class AudioPlayer: @unchecked Sendable {
         node.installTap(onBus: 0, bufferSize: 4096, format: nil) { buffer, _ in if let p = buffer.floatChannelData { use(p[0], Int(buffer.frameLength)) } }
     }
 
+    /// What has to be there after running dry. Without a number, what the connection has shown to need.
+    private func patient(_ seconds: Double?, _ run: Int) {
+        lock.withLock { if generation == run { vo_ring_set_patience(ring, Int32((seconds ?? reserve) * Double(Self.rate))) } }
+    }
+
     private func waitUntilPlayed(_ run: Int) {
+        // Nothing more is coming that would be worth waiting for.
+        patient(0, run)
         while current(run), vo_ring_played(ring) < vo_ring_written(ring) { rest() }
     }
 

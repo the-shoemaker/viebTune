@@ -153,12 +153,13 @@ struct TagPage: View {
     let client: any MusicClient
     let library: String
     @AppStorage("sort.tag") private var order = Sorting(.plays)
+    @State private var filter = PartFilter()
     @Environment(\.found) private var find
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var covers: TileCovers { .of(kind, library: library) }
 
     var body: some View {
-        let found = items.found(by: find), look = covers.look(tag, isArtist: kind.isArtist)
+        let of: Item.Kind = kind.isArtist ? .artist : .album, kept = filter.among(items, of), found = kept.found(by: find), look = covers.look(tag, isArtist: kind.isArtist)
         let count = kind.isArtist ? artists(items.count) : albums(items.count)
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
@@ -173,9 +174,10 @@ struct TagPage: View {
                     HStack {
                         Text(kind.isArtist ? "Artists" : "Albums").font(.scaled(size: 19, weight: .bold))
                         Spacer()
-                        ArrangeControls(order: $order, options: SortOrder.options(for: kind.isArtist ? .artist : .album))
+                        ArrangeControls(order: $order, options: SortOrder.options(for: of), filter: items.count > 1 ? ($filter, items, of) : nil)
                     }
-                    if found.isEmpty { if find.isEmpty { Text("Nothing here yet.").foregroundStyle(.secondary) } else { NothingFound(text: find) } }
+                    MusicFilterChips(filter: $filter, kind: of)
+                    if kept.isEmpty, !items.isEmpty { PartFilterEmpty(filter: $filter) } else if found.isEmpty { if find.isEmpty { Text("Nothing here yet.").foregroundStyle(.secondary) } else { NothingFound(text: find) } }
                     Covers(items: order.sort(found)).environment(\.sortedBy, order.order)
                 }
             }

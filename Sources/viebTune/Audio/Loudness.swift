@@ -28,6 +28,8 @@ enum Loudness {
         return pow(10, decibels / 20)
     }
 
+    /// How loud it is as a whole, in LUFS, once it has been measured.
+    static func level(_ cacheName: String) -> Float? { state.withLock { $0.known[AudioCache.fileName(cacheName)]?.first } }
     static func isKnown(_ cacheName: String) -> Bool { state.withLock { $0.known[AudioCache.fileName(cacheName)] != nil } }
 
     /// In the background, for a file that's completely here.

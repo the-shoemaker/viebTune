@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #else
         fullBar.watch()
         #endif
+        MenuBarPlayer.shared.update()
         Storage.tidyLater()
         #if canImport(Sparkle)
         _ = Updater.shared // before the welcome, which asks about it
@@ -125,6 +126,8 @@ struct PlayerCommands: Commands {
             Button("Karaoke") { if KaraokeModel.shared.state == .ready { Karaoke.shared.toggle() } else { nav.showStage(true); LibraryStore.shared.notice = say("The microphone button beside the queue sets up karaoke.") } }.keyboardShortcut("k")
             Button("Shuffle") { player.toggleShuffle() }.keyboardShortcut("s")
             Button("Repeat") { player.cycleRepeat() }.keyboardShortcut("r")
+            Divider()
+            Button("Song Info") { if nav.info == nil, let track = player.track { openWindow(id: "main"); nav.showInfo(track) } else { nav.hideInfo() } }.keyboardShortcut("i").disabled(player.track == nil)
         }
         CommandGroup(after: .sidebar) {
             Button("Lyrics") { nav.toggleLyrics() }.keyboardShortcut("l")

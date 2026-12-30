@@ -24,11 +24,13 @@ struct PartApp {
         }
     }
     struct Release: Identifiable {
-        let version: String, day: Date?, headline: String, new: [String], better: [String], fixed: [String]
+        let version: String, day: Date?, hasTime: Bool, headline: String, new: [String], better: [String], fixed: [String]
         var id: String { version }
-        /// `day` as "2026-12-28". Nil until it is out.
+        /// When it came out, "28.12.2026, 17:59", because there can be several versions in a day. Without a known time only the day.
+        var released: String? { day.map { hasTime ? PartDate.dayAndTime($0).replacingOccurrences(of: " PM", with: "\u{a0}PM").replacingOccurrences(of: " AM", with: "\u{a0}AM") : PartDate.day($0) } }
+        /// `day` as "2026-12-28 17:59" in Swiss time, which everybody sees in their own. "2026-12-28" if the time isn't known. Nil until it is out.
         init(_ version: String, day: String?, headline: String, new: [String] = [], better: [String] = [], fixed: [String] = []) {
-            self.version = version; self.day = day.flatMap(PartDate.from); self.headline = headline; self.new = new; self.better = better; self.fixed = fixed
+            self.version = version; let exact = day.flatMap(PartDate.moment); self.day = exact ?? day.flatMap(PartDate.from); hasTime = exact != nil; self.headline = headline; self.new = new; self.better = better; self.fixed = fixed
         }
     }
 
@@ -118,8 +120,8 @@ struct PartAbout: View {
             .padding(.bottom, 8).accessibilityHidden(true)
             SwiftUI.Text(verbatim: app.name).font(Self.nameFont).accessibilityAddTraits(.isHeader).partTopMarker()
             SwiftUI.Text(partSay("Version", "Version") + " " + app.version).font(Self.versionFont).monospacedDigit().textSelection(.enabled).help("Build " + app.build)
-            if let first = app.releases.first, first.version == app.version, let day = first.day {
-                SwiftUI.Text(partSay("Released %@", "Erschienen am %@", PartDate.day(day))).font(.subheadline).foregroundStyle(.secondary)
+            if let first = app.releases.first, first.version == app.version, let released = first.released {
+                SwiftUI.Text(partSay("Released %@", "Erschienen am %@", released)).font(.subheadline).foregroundStyle(.secondary)
             }
             #if os(macOS)
             Button(action: quit) {
@@ -205,7 +207,7 @@ struct PartReleaseCard: View {
                     Spacer(minLength: 12)
                     Text(release.version).font(.caption.weight(.semibold)).monospacedDigit().padding(.horizontal, 9).padding(.vertical, 3).background(Color.primary.opacity(0.1), in: .capsule)
                 }
-                if let day = release.day { Text(PartDate.day(day)).font(.partSmall).foregroundStyle(.secondary) }
+                if let released = release.released { Text(released).font(.partSmall).foregroundStyle(.secondary) }
             }
             group(partSay("New", "Neu"), "sparkles", release.new)
             group(partSay("Better", "Besser"), "wand.and.rays", release.better)

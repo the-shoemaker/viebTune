@@ -147,6 +147,9 @@ final class Player {
             LibraryStore.shared.notice = say("You’re offline. Only downloaded songs can play.")
             return
         }
+        #if os(iOS) && !STORE
+        trace("starts playing \(title ?? "songs"), from \(start.map(String.init) ?? "the top")")
+        #endif
         let mine = upcoming(.user)
         var entries = playable.map { Entry(track: $0, from: .context) }
         originalOrder = entries.map(\.id)
@@ -436,6 +439,17 @@ final class Player {
         if kbps > 0 { convert(kbps, "\(name)|mp3-\(kbps)") }
         return item
     }
+    /// Where the sound of the song in the player comes from. With `kbps` it's a smaller version of it.
+    enum Origin { case download, kept, server }
+    var origin: (from: Origin, kbps: Int?)? {
+        guard let current else { return nil }
+        if let song = Downloads.shared.local(current.track) { return (.download, song.kbps) }
+        guard let name = client?.cacheName(for: current.track) else { return nil }
+        if AudioCache.has(name) { return (.kept, nil) }
+        if let kbps = [320, 192, 128].first(where: { AudioCache.has("\(name)|mp3-\($0)") }) { return (.kept, kbps) }
+        return (.server, chosen[current.id].flatMap { $0 > 0 ? $0 : nil })
+    }
+
     /// Stream quality by entry, 0 for the original.
     @ObservationIgnored private var chosen: [UUID: Int] = [:]
 
@@ -496,8 +510,10 @@ final class Player {
         // A conversion starts at the beginning of the song, so it has to catch up first.
         let catchUp = (at + 8) * Double(kbps) / speed, waiting = ahead * own / speed - ahead
         guard Double(kbps) * 1.15 < own, catchUp < waiting, catchUp < 40 else { return }
-        chosen[current.id] = kbps
+        // What was decided for the songs after it came from before anybody knew how slow it is here.
+        chosen = [current.id: kbps]
         go(to: index, at: at)
+        lookAhead()
     }
 
     /// For karaoke: what plays now and next.
@@ -565,20 +581,24 @@ final class Player {
     /// How far up the fade is, 0…1.
     @ObservationIgnored private(set) var fadeProgress = 1.0
     @ObservationIgnored private var fadeTimer: Timer?
+    @ObservationIgnored private var fadeSeconds = fadeLength
+    @ObservationIgnored private var fadesToSleep = false
     /// The volume takes the square of this, so the steps sound even. Slow at both ends.
     private var level: Double { fadeProgress * fadeProgress * (3 - 2 * fadeProgress) }
 
     /// Starts something, or goes on with the song, out of silence. Turns a fade-out around.
     func fadeIn(_ start: (() -> Void)? = nil) {
         if !isPlaying { fadeProgress = 0; applyVolume() }
+        fadeSeconds = Self.fadeLength; fadesToSleep = false
         fading = .rising
         if !isPlaying { if let start { start() } else { resume() } }
         runFade()
     }
 
-    /// Pauses at the end of it.
-    func fadeOut() {
+    /// Pauses at the end of it. For the sleep timer it takes longer, and goes back to where it began: nobody heard the rest.
+    func fadeOut(over seconds: Double = fadeLength, toSleep: Bool = false) {
         guard isPlaying else { return }
+        fadeSeconds = seconds; fadesToSleep = toSleep
         fading = .falling
         runFade()
     }
@@ -601,9 +621,13 @@ final class Player {
                 let moves = self.position != place
                 place = self.position
                 if fading == .rising, self.isWaiting || (!moves && self.fadeProgress == 0) { return }
-                self.fadeProgress = min(max(self.fadeProgress + (fading == .rising ? step : -step) / Self.fadeLength, 0), 1)
+                self.fadeProgress = min(max(self.fadeProgress + (fading == .rising ? step : -step) / self.fadeSeconds, 0), 1)
                 self.applyVolume()
-                if fading == .falling, self.fadeProgress == 0 { self.pause() } else if fading == .rising, self.fadeProgress == 1 { self.endFade() }
+                if fading == .falling, self.fadeProgress == 0 {
+                    let sleeps = self.fadesToSleep
+                    self.pause()
+                    if sleeps { self.seek(to: max(self.position - self.fadeSeconds, 0)); SleepTimer.shared.hasStopped() }
+                } else if fading == .rising, self.fadeProgress == 1 { self.endFade() }
             }
         }
         fadeTimer = timer
@@ -943,7 +967,9 @@ final class Player {
             if let current { addToHistory(current) }
             reportEnd(at: duration)
             // The next song is ready, but doesn't start.
-            if SleepTimer.shared.songEnded(), let index, let next = repeatMode == .one ? index : following(index) { go(to: next, play: false) } else { stopAtEnd() }
+            let sleeps = SleepTimer.shared.songEnded()
+            if sleeps, let index, let next = repeatMode == .one ? index : following(index) { go(to: next, play: false) } else { stopAtEnd() }
+            if sleeps { SleepTimer.shared.hasStopped() }
         case .stalled(let waiting):
             setWaiting(waiting)
             if waiting { checkStall() }
@@ -1021,6 +1047,7 @@ final class Player {
         syncTimer?.invalidate(); syncTimer = nil
         reportTimer?.invalidate(); reportTimer = nil
         guard isPlaying else { return }
+        SleepTimer.shared.playsAgain()
         syncTimer = .scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.syncLyrics() } }
         reportTimer = .scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.report("playing"); self?.savePlace() }

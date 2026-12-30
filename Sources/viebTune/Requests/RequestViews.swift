@@ -282,7 +282,7 @@ struct RequestSettings: View {
         .sheet(isPresented: $signsIn) { LidarrSignIn() }
     }
 
-    private var disconnect: some View { PartLink("Disconnect") { leaving = true }.spot("Disconnect") }
+    private var disconnect: some View { PartAction("Disconnect Lidarr", "Disconnect…", destroys: true) { leaving = true }.spot("Disconnect") }
 
     // Step one: where it is.
     @ViewBuilder private var connect: some View {
@@ -349,7 +349,7 @@ struct RequestSettings: View {
                 }
             } tap: { focus = .tokenSecret }
             .spot("Client Secret")
-            PartLink("Use Service Token", action: useToken).disabled(tokenID.isEmpty || tokenSecret.isEmpty)
+            PartAction("Use Service Token", "Connect", action: useToken).disabled(tokenID.isEmpty || tokenSecret.isEmpty)
             if lidarr.lastTokenFailed { SetupProblem(text: say("Cloudflare doesn’t let this token through. Check that your Lidarr application allows it (Service Auth).")) }
         }
         PartCard { disconnect }
@@ -387,7 +387,7 @@ struct RequestSettings: View {
             }
         }
         PartCard {
-            PartLink("Check Again") { Task { await lidarr.refresh() } }.spot("Check Again")
+            PartAction("Check Connection", "Check") { Task { await lidarr.refresh() } }.spot("Check Again")
             disconnect
         }
     }

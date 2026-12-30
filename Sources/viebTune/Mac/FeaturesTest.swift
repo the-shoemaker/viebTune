@@ -70,11 +70,28 @@ extension DevTools {
         check("and then again by itself", player.nextAudio != nil)
         sleep.stopAfterSong(); sleep.turnOff()
         check("turned off, the next song is back", player.nextAudio != nil && sleep.goal == nil)
-        sleep.set(minutes: 0.2)
+        // The song may finish: nothing follows it.
+        sleep.finishesSong = true
+        player.seek(to: player.duration - 7)
+        sleep.set(minutes: 0.04)
+        check("until then, the next song is ready", player.nextAudio != nil)
+        try? await Task.sleep(for: .seconds(3.5))
+        check("time is up, and it plays on", player.isPlaying && player.fading == nil && sleep.waitsForSongEnd && player.nextAudio == nil)
+        check("until the song is over", await until(8) { !player.isPlaying } && now() == songs[2].ratingKey && sleep.goal == nil, player.track?.title ?? "-")
+        check("it says why", sleep.stopped != nil)
+        player.resume(); _ = await until { player.isPlaying && player.position > 0.3 }
+        check("no longer when it plays", sleep.stopped == nil)
+        // Or it fades.
+        sleep.finishesSong = false
+        player.seek(to: 0)
+        sleep.set(minutes: 0.1)
         check("set for a time", { if case .at = sleep.goal { true } else { false } }() && player.nextAudio != nil)
-        try? await Task.sleep(for: .seconds(6))
+        try? await Task.sleep(for: .seconds(2))
         check("it fades", player.fading == .falling && player.isPlaying)
-        check("and stops in time", await until(8) { !player.isPlaying } && sleep.goal == nil)
+        check("slowly", await { try? await Task.sleep(for: .seconds(11)); return player.isPlaying && player.fading == .falling }())
+        check("and stops", await until(22) { !player.isPlaying } && sleep.goal == nil && sleep.stopped != nil)
+        check("back where the fade began", player.position < 4, "\(player.position)")
+        sleep.playsAgain(); sleep.finishesSong = true
 
         // Several songs
         let rows = songs.map { SongSelection.Song(id: $0.id, item: $0) }, page = UUID()

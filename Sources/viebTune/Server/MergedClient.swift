@@ -149,6 +149,7 @@ struct MergedClient: MusicClient {
         item.thumb = a.thumb ?? b.thumb
         item.summary = a.summary ?? b.summary
         item.genre = a.genre ?? b.genre
+        item.genres = Item.several(a.allGenres + b.allGenres.filter { !a.allGenres.contains($0) })
         item.year = a.year ?? b.year
         item.released = a.released ?? b.released
         (item.userRating, item.hearted) = rating(a, b)
@@ -189,8 +190,7 @@ struct MergedClient: MusicClient {
     /// Lossless beats lossy, then the bitrate decides.
     static func quality(_ item: Item) -> Int {
         guard let part = item.part else { return -1 }
-        let codec = (part.codec ?? part.container ?? "").lowercased()
-        let lossless = codec.hasPrefix("pcm") || ["flac", "alac", "wav", "aiff", "aif", "ape", "wavpack", "wv", "tta", "dsd", "dsf", "dff"].contains(codec) || codec.hasPrefix("dsd")
+        let lossless = SongFacts.File.isLossless(part.codec ?? part.container ?? "")
         return (lossless ? 1_000_000 : 0) + (part.bitrate ?? 0)
     }
 
@@ -274,6 +274,31 @@ struct MergedClient: MusicClient {
         if found?.kind == .track { return found }
         found?.ratingKey = copies.full(id)
         return found
+    }
+
+    /// The song itself, and its files on other servers as well: there it's on the same album, under the same name.
+    func facts(_ track: Item) async throws -> SongFacts {
+        let (own, tag, _) = try one(track.ratingKey)
+        @Sendable func name(_ tag: String) -> String { parts.first { $0.tag == tag }?.server ?? "" }
+        let albums = track.parentRatingKey.map(all) ?? []
+        // The same server can have it twice, in two libraries.
+        let others = albums.filter { copy in !(copy.tag == tag && Self.add(copy.tag, to: copy.id) == track.parentRatingKey) }
+        async let more = withTaskGroup(of: [SongFacts.File].self) { group in
+            for copy in others {
+                group.addTask {
+                    guard let songs = try? await copy.client.tracks(ofAlbum: copy.id),
+                          let twin = songs.first(where: { Self.normal($0.title) == Self.normal(track.title) && ($0.seconds == 0 || track.seconds == 0 || abs($0.seconds - track.seconds) < 8) }),
+                          let facts = try? await copy.client.facts(twin) else { return [] }
+                    return facts.files.map { file in var file = file; file.server = name(copy.tag); file.isPlayed = false; return file }
+                }
+            }
+            return await group.reduce(into: []) { $0 += $1 }
+        }
+        var facts = try await own.facts(plain(track))
+        facts.song = facts.song.map { Self.tagged($0, tag) }
+        for i in facts.files.indices { facts.files[i].server = name(tag) }
+        facts.files += await more
+        return facts
     }
 
     /// The same question to every copy.

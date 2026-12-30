@@ -72,18 +72,21 @@ struct SongsPage: View {
     let title: String
     let items: [Item]
     @State private var find = ""
+    @State private var filter = PartFilter()
 
     var body: some View {
-        let found = items.found(by: find)
+        let kept = filter.among(items, .track), found = kept.found(by: find)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
                     PageHeading(title)
                     Spacer()
-                    Button("Shuffle", systemImage: "shuffle") { Player.shared.play(items, shuffled: true, title: title) }.buttonStyle(QuietButton(small: true))
+                    Button("Shuffle", systemImage: "shuffle") { Player.shared.play(kept, shuffled: true, title: title) }.buttonStyle(QuietButton(small: true)).disabled(kept.isEmpty)
+                    if items.count > 1 { MusicFilterButton(filter: $filter, items: items, kind: .track) }
                 }
-                if found.isEmpty, !find.isEmpty { NothingFound(text: find) }
-                TrackList(tracks: found, all: items, style: .mixed, title: title)
+                MusicFilterChips(filter: $filter, kind: .track)
+                if kept.isEmpty, !items.isEmpty { PartFilterEmpty(filter: $filter) } else if found.isEmpty, !find.isEmpty { NothingFound(text: find) }
+                TrackList(tracks: found, all: kept, style: .mixed, title: title)
             }
             .pagePadding()
         }

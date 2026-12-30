@@ -89,8 +89,30 @@ extension View {
     /// `PartSettings` has it built in; this is for settings with a first screen of their own.
     func partSearch(_ nav: PartNav) -> some View { modifier(PartSearch(nav: nav)) }
 }
+/// The search field on an iPhone or iPad, filled quietly as fields in lists are. The system's own is made of glass, and on the way back
+/// to a page with one, the outline of that glass flashes up before the field fades in with the page.
+/// It counts for every search field in the app. The settings do it by themselves; an app with a search of its own calls `PartSearchField.makePlain()`
+/// in `didFinishLaunching`, because only fields made afterwards follow.
+@MainActor enum PartSearchField {
+    private static var isPlain = false
+    static func makePlain() {
+        guard !isPlain else { return }
+        isPlain = true
+        let size = CGSize(width: 46, height: 44), both = UIImageAsset()
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let color = UIColor.tertiarySystemFill.resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
+            let pill = UIGraphicsImageRenderer(size: size).image { _ in color.setFill(); UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 22).fill() }
+                .resizableImage(withCapInsets: UIEdgeInsets(top: 21, left: 22, bottom: 21, right: 22))
+            both.register(pill, with: UITraitCollection { $0.userInterfaceStyle = style; $0.displayScale = pill.scale })
+        }
+        // Stretchable before they go in: stretching the one that comes out would cut it off from the other, and the field kept its fill when light turned to dark.
+        UISearchBar.appearance().setSearchFieldBackgroundImage(both.image(with: .current), for: .normal)
+    }
+}
+
 private struct PartSearch: ViewModifier {
     @ObservedObject var nav: PartNav
+    init(nav: PartNav) { self.nav = nav; PartSearchField.makePlain() }
     func body(content: Content) -> some View {
         ZStack {
             content.opacity(nav.isSearching ? 0 : 1).accessibilityHidden(nav.isSearching)
@@ -168,9 +190,9 @@ struct PartSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            field.padding(.horizontal, 12).padding(.bottom, 6)
+            field.padding(.horizontal, 12).padding(.bottom, 6).zIndex(1)
             ScrollViewReader { proxy in
-                PartFadingScroll {
+                PartFadingScroll(behind: (22, 26)) {
                     ZStack(alignment: .top) { if nav.isSearching { PartHits(nav: nav).transition(.opacity) } else { pages.transition(.opacity) } }
                         .padding(.horizontal, 12).padding(.vertical, 4)
                         .animation(.easeOut(duration: 0.15), value: nav.isSearching)
@@ -180,7 +202,7 @@ struct PartSidebar: View {
                 .onChange(of: nav.tab + (nav.isSearching ? "?" : ""), initial: true) { if !nav.isSearching { let tab = nav.tab; Task { proxy.scrollTo("tab " + tab) } } }
             }
             // Always in the same place, however long the list or low the window.
-            row(.about).padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 12)
+            row(.about).padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 12).zIndex(1)
         }
         .padding(.top, 6)
         .focusable().focused($inList).focusEffectDisabled()
@@ -197,7 +219,7 @@ struct PartSidebar: View {
         VStack(alignment: .leading, spacing: 16) {
             ForEach(groups, id: \.self) { group in VStack(spacing: 2) { ForEach(group) { tab in
                 // Taller than the row, so that it doesn't stop in the fade at the edge.
-                row(tab).background { Color.clear.frame(height: 78).id("tab " + tab.id) }
+                row(tab).background { Color.clear.frame(height: 104).id("tab " + tab.id) }
             } } }
         }
     }
@@ -238,38 +260,45 @@ struct PartSidebar: View {
 
 /// A list between two things that stay, such as a search field and a pinned row: it runs out softly at both, never with a hard cut.
 /// Only while something lies underneath, so at rest nothing is pale. Also for the sidebar of an app's main window.
+///
+/// `behind`: how far it goes on behind the thing above and below, where it's all but gone. Those two get `.zIndex(1)`, or the list lies over them.
+/// The rule for when a list fades at all is in PartFade.swift.
 struct PartFadingScroll<Content: View>: View {
-    private let length: CGFloat, content: Content
+    private let length: CGFloat, behind: (top: CGFloat, bottom: CGFloat), content: Content
     @StateObject private var edges = Edges()
     /// How much of each fade shows, from 0 to 1.
     private final class Edges: ObservableObject {
         @Published var top = 0.0
         @Published var bottom = 0.0
-        func set(_ frame: CGRect, in height: CGFloat, _ length: CGFloat) {
-            let t = min(max(-frame.minY / length, 0), 1), b = min(max((frame.maxY - height) / length, 0), 1)
+        func set(_ frame: CGRect, in height: CGFloat, _ ramp: CGFloat, _ behind: (top: CGFloat, bottom: CGFloat)) {
+            let t = min(max((behind.top - frame.minY) / ramp, 0), 1), b = min(max((frame.maxY - height + behind.bottom) / ramp, 0), 1)
             if t != top { top = t }
             if b != bottom { bottom = b }
         }
     }
-    init(length: CGFloat = 22, @ViewBuilder content: () -> Content) { self.length = length; self.content = content() }
+    init(length: CGFloat = 40, behind: (top: CGFloat, bottom: CGFloat) = (0, 0), @ViewBuilder content: () -> Content) { self.length = length; self.behind = behind; self.content = content() }
 
     var body: some View {
         GeometryReader { outer in
+            // In a low list the two never meet.
+            let height = outer.size.height, top = min(length + behind.top, height * 0.4), bottom = min(length + behind.bottom, height * 0.4)
             ScrollView {
                 content.frame(maxWidth: .infinity).background { GeometryReader { inner in
-                    Color.clear.onChange(of: [inner.frame(in: .named("partFade")), CGRect(x: 0, y: 0, width: 0, height: outer.size.height)], initial: true) { _, new in edges.set(new[0], in: new[1].height, length) }
+                    Color.clear.onChange(of: [inner.frame(in: .named("partFade")), CGRect(x: 0, y: 0, width: 0, height: height)], initial: true) { _, new in edges.set(new[0], in: new[1].height, length / 2, behind) }
                 } }
             }
             .scrollIndicators(.never)
+            .contentMargins(.top, behind.top, for: .scrollContent).contentMargins(.bottom, behind.bottom, for: .scrollContent)
             .coordinateSpace(.named("partFade"))
             .mask {
                 VStack(spacing: 0) {
-                    LinearGradient(colors: [.black.opacity(1 - edges.top), .black], startPoint: .top, endPoint: .bottom).frame(height: length)
+                    PartFade.edge(.top, strength: edges.top).frame(height: top)
                     Color.black
-                    LinearGradient(colors: [.black, .black.opacity(1 - edges.bottom)], startPoint: .top, endPoint: .bottom).frame(height: length)
+                    PartFade.edge(.bottom, strength: edges.bottom).frame(height: bottom)
                 }
             }
         }
+        .padding(.top, -behind.top).padding(.bottom, -behind.bottom)
     }
 }
 

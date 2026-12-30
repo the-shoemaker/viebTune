@@ -13,14 +13,26 @@ final class PlayerCard {
     private(set) var isMounted = false
     /// Between the two: the cover travels, the one on the page waits.
     private(set) var isMoving = false
-    /// Down on the small player, which looks the same: the card melts into it.
-    private(set) var hasLanded = false
     /// Folded up between the tabs, the small player shows less.
     var isInline = false
     /// Where the page's cover lies, so the travelling one lands exactly there.
     var cover: CGRect = .zero
-    /// The small player on the screen.
-    var dock: CGRect = .zero
+    /// The small player on the screen, with the system's glass around it.
+    private(set) var dock: CGRect = .zero
+    @ObservationIgnored private weak var glass: UIView?
+    /// What's in the glass is less high than the glass itself. The card has to end up exactly as big as that, or the last bit shows.
+    func placed(_ content: CGRect) {
+        glass = Self.tabs(window(of: .normal)?.rootViewController)?.bottomAccessory?.contentView.superview
+        let whole = glass.map { $0.convert($0.bounds, to: nil) } ?? .zero
+        let new = whole.height < 110 && whole.insetBy(dx: -1, dy: -1).contains(content) ? whole : content
+        if dock != new { dock = new }
+        Navigator.shared.dockTop = new.minY
+    }
+    private static func tabs(_ at: UIViewController?) -> UITabBarController? { at.flatMap { $0 as? UITabBarController ?? $0.children.lazy.compactMap(tabs).first } }
+    private func window(of level: UIWindow.Level) -> UIWindow? { UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.windows.first { $0 !== window && $0.windowLevel == level } }
+    /// While the card is there, it is the small player. Two of them would shine through each other.
+    /// Not quite gone: hidden, it would have to wake up first and now and then came one picture late, with nothing there at all.
+    private func showGlass(_ on: Bool) { let new = on ? 1 : 0.02; if let glass, abs(glass.alpha - new) > 0.001 { glass.alpha = new } }
     /// A big window has room for the timeline and all the buttons, like on the Mac.
     var isWide: Bool { SidebarLayout.shared.isThere && !isInline && dock.width >= 560 }
     static let wideHeight: CGFloat = 62
@@ -31,11 +43,19 @@ final class PlayerCard {
     /// What's on the screen right now, also in the middle of an animation.
     @ObservationIgnored fileprivate(set) var shown: CGFloat = 0 { didSet {
         if (shown > 0.6) != (oldValue > 0.6) { window?.rootViewController?.setNeedsStatusBarAppearanceUpdate() }
-        // As good as there. Not in the middle of drawing, where this comes from.
-        if isLanding, shown < 0.008, !Platform.reduceMotion { DispatchQueue.main.async { [weak self] in if let self, shown < 0.008 { land() } } }
+        #if !STORE
+        if isLanding { drawn.append((CACurrentMediaTime(), shown)) }
+        #endif
+        // There, to the pixel. Not in the middle of drawing, where this comes from.
+        if isLanding, shown < Self.there { DispatchQueue.main.async { [weak self] in if let self, shown < Self.there { land() } } }
     } }
+    #if !STORE
+    /// Every picture on the way down, to find out where one came late.
+    @ObservationIgnored private var drawn: [(at: Double, open: CGFloat)] = []
+    #endif
     /// On its way down by itself.
     @ObservationIgnored private var isLanding = false
+    private static let there: CGFloat = 0.0008
     @ObservationIgnored private var window: CardWindow?
     /// Only the last animation may tidy up.
     @ObservationIgnored private var run = 0
@@ -48,49 +68,56 @@ final class PlayerCard {
     func set(_ on: Bool, speed: CGFloat = 0) {
         guard on || isMounted else { return }
         mount()
+        // On the finger, what's shown may still be one picture behind.
+        let from = grabbed == nil ? shown : open
         grabbed = nil
         let goal: CGFloat = on ? 1 : 0
         run += 1
         let mine = run
         #if !STORE
-        trace("player \(on ? "opens" : "closes") from \(Int(shown * 100)) %, speed \(Int(speed))")
+        trace("player \(on ? "opens" : "closes") from \(Int(from * 100)) %, speed \(Int(speed))")
         #endif
         if on { window?.makeKeyAndVisible() } else {
             window?.rootViewController?.presentedViewController?.dismiss(animated: true)
             window?.endEditing(true)
         }
         // Carries on with the finger's speed. In parts of the way that's left, as springs want it.
-        let left = goal - shown, push = abs(left) > 0.02 ? min(max(-speed / way / left, -2), on ? 14 : 15) : 0
-        // Closing slows down to a stop, however fast the flick: it lands on something that doesn't move.
-        let motion: Animation = Platform.reduceMotion ? .easeInOut(duration: 0.22) : .interpolatingSpring(duration: on ? 0.42 : 0.34, bounce: on ? 0.1 : 0, initialVelocity: push)
+        let left = goal - from, push = abs(left) > 0.02 ? min(max(-speed / way / left, -2), on ? 14 : 15) : 0
+        // Closing slows down to a stop, however fast the flick: it lands on something that doesn't move. The faster the finger, the sooner it's there.
+        let motion: Animation = Platform.reduceMotion ? .easeInOut(duration: 0.22) : on ? .interpolatingSpring(duration: 0.42, bounce: 0.1, initialVelocity: push)
+            : Animation(Landing(duration: 0.34 - 0.14 * min(max(speed / 3000, 0), 1), push: push))
         isMoving = true
         isLanding = !on
+        #if !STORE
+        drawn = []
+        #endif
         lift()
         withAnimation(motion, completionCriteria: .logicallyComplete) { open = goal } completion: { [weak self] in
             guard let self, run == mine else { return }
-            if on { isMoving = false } else { land() }
+            if on { isMoving = false } else if shown < 0.004 { land() } else {
+                // Closed in the middle of opening, some of that is still in it. The last picture sees to it, and if there is none, this does.
+                Task { try? await Task.sleep(for: .seconds(0.5)); if self.run == mine { self.land() } }
+            }
         }
     }
 
-    /// The last few points it still glides while it melts away. Taken off at the end, it would seem to stop short above the small player.
+    /// It lies exactly on the small player now and looks the same. The two change places in one and the same picture:
+    /// for only a moment both at once, their glass would add up and light up.
     private func land() {
         guard isLanding else { return }
         isLanding = false
-        let mine = run
         #if !STORE
-        trace("player has landed")
+        trace("player has landed, " + zip(drawn, drawn.dropFirst()).map { "\(Int(($1.at - $0.at) * 1000)):\(Int($1.open * 100))" }.joined(separator: " "))
         #endif
-        withAnimation(.easeOut(duration: 0.1), completionCriteria: .removed) { hasLanded = true } completion: { [weak self] in
-            guard let self, run == mine else { return }
-            isMoving = false
-            unmount()
-            #if !STORE
-            trace("player is gone")
-            #endif
-        }
+        isMoving = false
+        unmount()
     }
-    /// At once: it still looks like the small player. Faded in, both would show through each other while it already grows.
-    private func lift() { if hasLanded { still { hasLanded = false } } }
+    /// The same the other way round: it still looks like the small player, and takes its place the moment it's drawn.
+    private func lift() {
+        guard !Platform.reduceMotion else { return }
+        window?.rootViewController?.view.layoutIfNeeded()
+        showGlass(false)
+    }
 
     // MARK: On the finger
 
@@ -109,10 +136,12 @@ final class PlayerCard {
         let new = min(max(grabbed - distance / way, 0), 1)
         still { open = new }
     }
-    func letGo(speed: CGFloat) {
+    func letGo(speed: CGFloat, at distance: CGFloat? = nil) {
         guard grabbed != nil else { return }
+        // The last bit of the finger's way, and one picture further: the animation starts where it is, and would stand still for a moment first.
+        if let distance { move(distance + speed / CGFloat(max(UIScreen.main.maximumFramesPerSecond, 60))) }
         // Where it would come to rest by itself. A flick counts whatever the distance.
-        let rest = shown - speed * 0.18 / way
+        let rest = open - speed * 0.18 / way
         Navigator.shared.setStage(rest > 0.62, speed: speed)
     }
 
@@ -138,13 +167,17 @@ final class PlayerCard {
             window.pull()
         }
         self.window = window
+        window.rootViewController?.view.alpha = 1
         window.isHidden = false
         window.layoutIfNeeded()
     }
 
     private func unmount() {
         isMounted = false
-        window?.isHidden = true
+        showGlass(true)
+        // Drawn in the same picture as the small player. The window itself would be gone one picture before that one comes.
+        window?.rootViewController?.view.alpha = 0
+        Task { try? await Task.sleep(for: .milliseconds(120)); if !isMounted { window?.isHidden = true } }
         window?.windowScene?.windows.first { $0 !== window && $0.windowLevel == .normal }?.makeKey()
     }
 
@@ -164,6 +197,21 @@ final class PlayerCard {
     }
 }
 
+/// Down in a given time, and then really there: a spring still creeps for a while when it looks as if it had arrived.
+/// Starts as fast as the finger was and gets slower without a bump.
+private struct Landing: CustomAnimation {
+    let duration: Double
+    /// In parts of the way that's left, a second.
+    let push: Double
+    private func left(_ time: Double) -> Double {
+        let x = min(max(time / duration, 0), 1), rest = 1 - x, start = min(max(push * duration, -1), 3.5)
+        return rest * rest * rest * (1 + (3 - start) * x)
+    }
+    func animate<V: VectorArithmetic>(value: V, time: TimeInterval, context: inout AnimationContext<V>) -> V? {
+        time >= duration ? nil : value.scaled(by: 1 - left(time))
+    }
+}
+
 /// Touches beside the card go to the page below.
 private final class CardWindow: UIWindow, UIGestureRecognizerDelegate {
     private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(panned))
@@ -176,7 +224,7 @@ private final class CardWindow: UIWindow, UIGestureRecognizerDelegate {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let card = PlayerCard.shared
-        guard card.isMounted, rootViewController?.presentedViewController != nil || (card.shown > 0.08 && card.frame(in: bounds.size).contains(point)) else { return nil }
+        guard card.isMounted, rootViewController?.presentedViewController != nil || (card.shown > 0.02 && card.frame(in: bounds.size).contains(point)) else { return nil }
         return super.hitTest(point, with: event)
     }
 
@@ -185,7 +233,7 @@ private final class CardWindow: UIWindow, UIGestureRecognizerDelegate {
         switch pan.state {
         case .began: letGo(); card.grab()
         case .changed: card.move(pan.translation(in: self).y)
-        case .ended: card.letGo(speed: pan.velocity(in: self).y)
+        case .ended: card.letGo(speed: pan.velocity(in: self).y, at: pan.translation(in: self).y)
         case .cancelled, .failed: card.letGo(speed: 0)
         default: break
         }
@@ -281,7 +329,9 @@ private struct GrowingCard: View, @preconcurrency Animatable {
         // On top of the finished size: in the stack, which is as wide as the open page, it would drift to the left as the card shrinks.
         .overlay(alignment: .topLeading) { if card.isMoving, !calm { cover(scale, frame) } }
         .clipShape(RoundedRectangle(cornerRadius: round, style: .continuous))
-        .opacity(calm ? open : card.hasLanded ? 0 : 1)
+        // Real glass, as clear or as frosted as the small player's own. The colours of the cover lie over it for most of the way.
+        .background { if card.isMoving, !calm, open < 0.31 { Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: round, style: .continuous)).environment(\.colorScheme, card.pageScheme) } }
+        .opacity(calm ? open : 1)
         .shadow(color: .black.opacity(open >= 1 ? 0 : 0.3 * Self.ramp(open, 0.05, 0.4)), radius: 24, y: 4)
         .position(x: frame.midX, y: frame.midY)
     }
@@ -289,31 +339,31 @@ private struct GrowingCard: View, @preconcurrency Animatable {
     /// What it turns into: the small player, whose text already goes along beside the cover.
     private func landing(_ shown: CGFloat, _ scale: CGFloat, _ frame: CGRect) -> some View {
         let cover = coverFrame(scale, frame)
-        return ZStack(alignment: .top) {
-            Rectangle().fill(.regularMaterial)
-            MiniPlayer(isCopy: true, aside: max(cover.maxX - card.small.maxX, 0)).frame(width: max(frame.width, 1), height: max(dock.height, 1)).offset(y: max(cover.midY - dock.height / 2, 0)).opacity(shown)
-        }
+        return MiniPlayer(isCopy: true, aside: max(cover.maxX - card.small.maxX, 0)).frame(width: max(frame.width, 1), height: max(dock.height, 1)).offset(y: max(cover.midY - dock.height / 2, 0)).opacity(shown)
         .foregroundStyle(Color.primary)
         .environment(\.colorScheme, card.pageScheme)
         .allowsHitTesting(false).accessibilityHidden(true)
     }
     private var card: PlayerCard { .shared }
 
-    /// From the page to its place in the small player. It keeps its size while the card's lower edge comes up, and from there on fills what's left of the card:
-    /// smaller than that, there would be nothing but empty space below it.
+    /// From the page to its place in the small player, in one go: it leaves together with the card, shrinks all the way and gets slower towards the end.
+    /// Its lower edge only ever goes down. If it hit the card's and had to turn around, the cover would seem to stop halfway.
     private func coverFrame(_ scale: CGFloat, _ frame: CGRect) -> CGRect {
-        let big = card.cover, small = card.small
-        guard big.width > 1 else { return small }
+        let big = card.cover, small = card.small, dock = card.dock
+        guard big.width > 1, dock.width > 10 else { return small }
         func between(_ a: CGFloat, _ b: CGFloat, _ x: CGFloat) -> CGFloat { a + (b - a) * x }
-        let top = between(small.minY, big.minY * scale, Self.ramp(open, 0, 0.95)), below = between(small.minY, 24, min(open * 3, 1))
-        let side = max(min(big.width * scale, frame.height - top - below), small.width)
+        let x = min(max(open, 0), 1), end = dock.minY + small.maxY, way = end - big.maxY
+        // As fast as the card at first, whose upper edge has the whole height to go.
+        let below = end - way * pow(x, max(dock.minY / max(way, 1), 1))
+        let side = between(small.width, big.width, 1 - (1 - x) * (1 - x))
         // In the middle of where it was on the page, then over to the left, where the text finds room beside it.
         let middle = (big.midX - size.width / 2) * scale + frame.width / 2
-        return CGRect(x: between(small.minX, middle - side / 2, Self.ramp(open, 0, 0.42)), y: top, width: side, height: side)
+        return CGRect(x: between(small.minX, middle - side / 2, Self.ramp(x, 0, 0.9)), y: below - side - frame.minY, width: side, height: side)
     }
     private func cover(_ scale: CGFloat, _ frame: CGRect) -> some View {
         let at = coverFrame(scale, frame), x = Self.ramp(open, 0.1, 1)
         return Artwork(path: Player.shared.track?.thumb, pixels: 1200, shape: .rounded(0))
+            .tellsWhySilent()
             .frame(width: at.width, height: at.height)
             .clipShape(.rect(cornerRadius: card.smallRadius + ((card.cover.width < 100 ? 8 : 14) * scale - card.smallRadius) * x, style: .continuous))
             .shadow(color: .black.opacity(0.35 * x), radius: 18 * x, y: 10 * x)
@@ -329,7 +379,7 @@ struct PullsUp: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { PlayerCard.shared.dock = $0; Navigator.shared.dockTop = $0.minY }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { PlayerCard.shared.placed($0) }
             .simultaneousGesture(DragGesture(minimumDistance: 10, coordinateSpace: .global)
                 .updating($touching) { _, on, _ in on = true }
                 .onChanged { drag in
@@ -340,7 +390,7 @@ struct PullsUp: ViewModifier {
                     if follows == true { PlayerCard.shared.move(drag.translation.height) }
                 }
                 .onEnded { drag in
-                    if follows == true { PlayerCard.shared.letGo(speed: drag.velocity.height) }
+                    if follows == true { PlayerCard.shared.letGo(speed: drag.velocity.height, at: drag.translation.height) }
                     follows = nil
                 })
             // The system can take the touch away without a word.

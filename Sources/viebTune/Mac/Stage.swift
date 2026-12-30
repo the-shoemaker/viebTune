@@ -13,9 +13,33 @@ struct SidePanelView: View {
             LyricsPanel(topInset: 60, bottomInset: underBar ? 16 + PlayerBar.height : 16, padding: 24, maxFont: 30)
                 .background { ArtworkBackdrop(path: Player.shared.track?.thumb) }
                 .ignoresSafeArea()
-        case .queue: QueueView().padding(.bottom, underBar ? PlayerBar.height - 8 : 0).overlay(alignment: .leading) { Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1).ignoresSafeArea() }
+        case .queue: QueueView(underBar: underBar).padding(.bottom, underBar ? PlayerBar.height - 8 : 0).overlay(alignment: .leading) { Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1).ignoresSafeArea() }
         case .none: Color.clear
         }
+    }
+}
+
+/// Where the cover lies, in the bar or in the big player. On the way from one to the other a third one travels, and these two wait.
+struct CoverPlace: ViewModifier {
+    let id: String, space: Namespace.ID
+    func body(content: Content) -> some View { content.opacity(Navigator.shared.flight == nil ? 1 : 0).matchedGeometryEffect(id: "cover " + id, in: space) }
+}
+/// One cover for the whole way, sharp and never see-through. Two that fade into each other would let the page shine through, and the bar's small picture would be blown up.
+struct TravellingCover: View {
+    let space: Namespace.ID
+    /// Whether the big player has room for a big cover, see Stage.
+    let wide: Bool
+    private var player: Player { .shared }
+    var body: some View {
+        let nav = Navigator.shared, big = nav.stage
+        Artwork(path: player.track?.thumb, pixels: 1200, shape: .rounded(0))
+            .tellsWhySilent()
+            .clipShape(.rect(cornerRadius: big ? (wide ? 14 : 9) : 8, style: .continuous))
+            .shadow(color: .black.opacity(big ? (wide ? 0.32 : 0.2) : 0), radius: big ? (wide ? 22 : 5) : 0, y: big ? (wide ? 11 : 2) : 0)
+            .scaleEffect(big && !player.isPlaying ? 0.93 : 1)
+            .matchedGeometryEffect(id: big ? "cover stage" : "cover bar", in: space, isSource: false)
+            .opacity(nav.flight == nil ? 0 : 1)
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -40,7 +64,7 @@ struct Stage: View {
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea(edges: .vertical)
         .contentShape(Rectangle())
-        .onAppear { withAnimation(.smooth(duration: 0.5).delay(0.12)) { arrived = true } }
+        .onAppear { withAnimation(.smooth(duration: 0.38)) { arrived = true } }
     }
 
     /// The same parts in other places, side by side or on top of each other: they glide there when the queue or the sidebar takes or gives back room.
@@ -79,7 +103,8 @@ struct Stage: View {
 
     private func artwork(_ side: CGFloat, radius: CGFloat) -> some View {
         Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 1200, shape: .rounded(radius)) }
-            .matchedGeometryEffect(id: "cover", in: space)
+            .tellsWhySilent(radius: radius)
+            .modifier(CoverPlace(id: "stage", space: space))
             .frame(width: side, height: side)
             .shadow(color: .black.opacity(side < 120 ? 0.2 : 0.32), radius: side / 14, y: side / 28)
             .scaleEffect(player.isPlaying ? 1 : 0.93)

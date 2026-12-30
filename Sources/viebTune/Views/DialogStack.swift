@@ -76,8 +76,12 @@ struct SheetFrame<Content: View, Below: View, Extra: View>: View {
         let shown: Bool
         var body: some View {
             ZStack { Rectangle().fill(.ultraThinMaterial); Rectangle().fill(.background.opacity(0.85)) }
-                .mask { LinearGradient(stops: [.init(color: .black, location: 0.62), .init(color: .clear, location: 1)], startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top) }
-                .padding(edge == .top ? .bottom : .top, -14)
+                // It begins well before the title or the buttons and is only done behind them.
+                .mask {
+                    let fade = PartFade.edge(edge == .top ? .bottom : .top).frame(height: 62)
+                    VStack(spacing: 0) { if edge == .top { Color.black; fade } else { fade; Color.black } }
+                }
+                .padding(edge == .top ? .bottom : .top, -40)
                 .opacity(shown ? 1 : 0).animation(.easeOut(duration: 0.2), value: shown)
                 .allowsHitTesting(false)
         }

@@ -258,6 +258,8 @@ struct SlimSlider: View {
     @State private var hovering = false
     /// Resting at an end. A little shaking there isn't arriving again.
     @State private var atEnd = false
+    /// Put back with Escape: the rest of this drag does nothing.
+    @State private var cancelled = false
 
     #if os(macOS)
     private static let knobSize = CGSize(width: 24, height: 16)
@@ -268,6 +270,14 @@ struct SlimSlider: View {
     private func fraction(_ v: Double) -> CGFloat {
         let span = range.upperBound - range.lowerBound
         return span > 0 ? min(max((v - range.lowerBound) / span, 0), 1) : 0
+    }
+
+    /// Escape lets go of it, and nothing has changed.
+    private func putBack(to start: Double) {
+        guard dragging != nil else { return }
+        cancelled = true; atEnd = false
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { dragging = nil; if live { onChange(start) } }
+        Haptics.tick()
     }
 
     var body: some View {
@@ -299,12 +309,16 @@ struct SlimSlider: View {
             .contentShape(Rectangle())
             .onChange(of: touching) {
                 HeldControls.shared.change(touching)
-                if !touching, dragging != nil { dragging = nil; atEnd = false }
+                guard !touching else { return }
+                if dragging != nil { DragCancel.shared.ended(); dragging = nil; atEnd = false }
+                cancelled = false
             }
-            .onDisappear { if touching { HeldControls.shared.change(false) } }
+            .onDisappear { if touching { HeldControls.shared.change(false) }; if dragging != nil { DragCancel.shared.ended() } }
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($touching) { _, on, _ in on = true }
                 .onChanged { g in
+                    guard !cancelled else { return }
+                    if dragging == nil { let start = value; DragCancel.shared.began { putBack(to: start) } }
                     let v = range.lowerBound + min(max((g.location.x - inset) / room, 0), 1) * (range.upperBound - range.lowerBound)
                     // The ends can be felt.
                     let share = fraction(v)
@@ -316,7 +330,7 @@ struct SlimSlider: View {
                 }
                 .onEnded { _ in
                     // Live, the value is there already: holding the place would only freeze it, and the next change (muting, a fade) would jump.
-                    if let dragging { if !live { settling = dragging }; onChange(dragging) }
+                    if let dragging { DragCancel.shared.ended(); if !live { settling = dragging }; onChange(dragging) }
                     dragging = nil; atEnd = false
                 })
         }
@@ -555,6 +569,7 @@ struct ItemMenu: View {
         if item.kind == .track || item.kind == .album {
             if item.kind == .track { Button("Go to Album", systemImage: "square.stack") { nav.open(item) } }
             GoToArtist(item: item)
+            if item.kind == .track { Button("Song Info", systemImage: "info.circle") { nav.showInfo(item) } }
             Divider()
         }
         if [.track, .album, .artist].contains(item.kind) { Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") { player.startRadio(from: item) } }

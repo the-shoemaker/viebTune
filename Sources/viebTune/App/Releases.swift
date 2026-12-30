@@ -33,6 +33,36 @@ struct Release: Identifiable {
     #endif
 
     private static let every = [
+        Release(version: "1.8.0", day: (2026, 12, 30), time: (1, 53), headline: "Know your songs", groups: [
+            .init(kind: .new, notes: [
+                "A player in the menu bar of the Mac, with the cover, the timeline, the volume and what comes next. Switch it on under General in the settings.",
+                "Song Info, in the menu of every song: the format and quality of the file, how it’s streamed, where else you have it, when it came out and how often you’ve played it.",
+                "Filters for albums, artists, songs, playlists and collections: played or not, rating, genre, decade, quality and what’s downloaded, plus your own rules such as “not played in the last year”. Save the ones you like.",
+                "Swipe over songs with two fingers on iPhone and iPad to choose several at once.",
+                "Undo in the equalizer: ⌘Z takes back one change after the other, and Escape puts a dot back while you drag it.",
+            ]),
+            .init(kind: .better, notes: [
+                "The sleep timer lets the song finish, fades out softly, and the cover tells you why it’s quiet. If you’d rather have it stop right on time, switch that off in its menu.",
+                "Songs start sooner, and on a bad connection the music pauses less often and doesn’t stutter.",
+                "The faster you swipe the big player down, the sooner it’s closed. It doesn’t stop on the way and turns into the small one without a flash.",
+                "On the Mac, the cover stays sharp and in one piece while the big player opens and closes, and the movement no longer starts with a jump.",
+                "Lists run out softly behind titles, search fields and buttons, and go right up to the edge where there is one. In the settings too.",
+                "Movements are smoother on iPhones that can show 120 pictures a second.",
+                "The queue on the Mac: songs are gone as soon as you click the x, sorting follows the pointer, and switching to the history is smooth.",
+                "Lyrics open faster on the Mac, and the timeline uses the room it has. Escape lets go of it without jumping.",
+                "A new playlist opens right away. Deleting the one you’re looking at brings you back to the page before.",
+                "In the settings on the Mac, everything that does something has a button you can see. Release notes also say at what time a version came out.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "Presets of the equalizer can be chosen from the menu on the Mac again, also while it’s off.",
+                "If a song is too big for a slow connection, the app now really goes on with a smaller version instead of waiting for the original.",
+                "Lyrics kept still, without lighting up word by word, after the settings had been open.",
+                "When an album closes on iPhone, the top of the page behind it no longer changes at the last moment.",
+                "The search field no longer flashes when you swipe back to it.",
+                "Pressing twice in a row on iPhone and iPad no longer starts a song or opens the artist on a page that’s only just arriving, and never opens two pages on top of each other.",
+                "Editing a shelf from its heading opens the right page at once.",
+            ]),
+        ]),
         Release(version: "1.7.0", day: (2026, 12, 29), time: (15, 3), headline: "Room on the iPad", groups: [
             .init(kind: .new, notes: [
                 "viebTune is made for the iPad now. Sideways, the sidebar with your albums, artists and playlists stays beside every page. Upright, there are tabs at the top and a button that opens it.",

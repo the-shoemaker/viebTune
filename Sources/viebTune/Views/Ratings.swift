@@ -15,59 +15,6 @@ extension SortOrder {
     @MainActor static func allowed(_ orders: [SortOrder]) -> [SortOrder] { Rating.isOn ? orders : orders.filter { $0 != .rating } }
 }
 
-/// Only what you gave so many stars.
-enum RatingFilter: String, CaseIterable, Identifiable {
-    case all, rated, five, four, three, unrated
-    var id: String { rawValue }
-    func keeps(_ stars: Double) -> Bool {
-        switch self {
-        case .all: true
-        case .rated: stars > 0
-        case .five: stars >= 5
-        case .four: stars >= 4
-        case .three: stars >= 3
-        case .unrated: stars == 0
-        }
-    }
-    func title(hearts: Bool) -> String {
-        switch self {
-        case .all: say("All")
-        case .rated: hearts ? say("Favorites") : say("Rated")
-        case .five: say("5 Stars")
-        case .four: say("4 Stars and More")
-        case .three: say("3 Stars and More")
-        case .unrated: hearts ? say("Not in Favorites") : say("Not Rated")
-        }
-    }
-    @MainActor func among(_ items: [Item]) -> [Item] { self == .all || !Rating.isOn ? items : items.filter { keeps(LibraryStore.shared.stars($0)) } }
-}
-
-/// A star with a menu behind it that narrows a page down to what's rated. Filled while it does.
-struct RatingFilterMenu: View {
-    @Binding var filter: RatingFilter
-    /// On the page that only has rated things anyway.
-    var isRatedPage = false
-
-    var body: some View {
-        let hearts = LibraryStore.shared.onlyHearts
-        if Rating.isOn, !(isRatedPage && hearts) {
-            let on = filter != .all
-            let options: [RatingFilter] = hearts ? [.all, .rated, .unrated] : isRatedPage ? [.all, .five, .four, .three] : RatingFilter.allCases
-            Menu {
-                Picker("Rating", selection: Binding(get: { filter }, set: { new in Haptics.tick(); withAnimation(.smooth(duration: 0.3)) { filter = new } })) {
-                    ForEach(options) { Text($0.title(hearts: hearts)).tag($0) }
-                }
-                .pickerStyle(.inline).labelsHidden()
-            } label: {
-                Image(systemName: Rating.symbol + (on ? ".fill" : "")).contentTransition(.symbolEffect(.replace))
-            }
-            .buttonStyle(QuietButton(round: true, small: true)).menuIndicator(.hidden).fixedSize()
-            .help(on ? "Shows only: \(filter.title(hearts: hearts))" : hearts ? "Show only favorites" : "Filter by rating")
-            .accessibilityLabel(hearts ? "Favorites Filter" : "Rating Filter").accessibilityValue(filter.title(hearts: hearts))
-        }
-    }
-}
-
 /// "★ 4" or a heart, wherever there's no room for all five. Nothing if it isn't rated.
 struct RatingMark: View {
     let item: Item
@@ -87,11 +34,6 @@ struct RatingMark: View {
             .transition(.opacity)
         }
     }
-}
-
-/// A filter that leaves nothing.
-struct NoneRated: View {
-    var body: some View { Text("Nothing here with that rating.").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 40) }
 }
 
 /// Rating from a menu, for everything that can be rated.
@@ -130,7 +72,8 @@ struct RatedPage: View {
     @AppStorage("ratedPart") private var part = Part.songs
     @AppStorage("sort.ratedSongs") private var songOrder = Sorting(.rating)
     @AppStorage("sort.ratedCovers") private var coverOrder = Sorting(.rating)
-    @State private var filter = RatingFilter.all
+    /// Songs, albums and artists each have their own.
+    @State private var filters: [Part: PartFilter] = [:]
     @State private var find = ""
     private var store: LibraryStore { .shared }
 
@@ -138,7 +81,7 @@ struct RatedPage: View {
         let hearts = store.onlyHearts
         // Playlists only where there are any: hardly anyone rates those.
         let parts = Part.allCases.filter { $0 != .playlists || part == .playlists || !store.rated(.playlist).isEmpty }
-        let all = store.rated(part.kind), kept = filter.among(all), order = part == .songs ? songOrder : coverOrder
+        let all = store.rated(part.kind), kept = MusicFilter.kit(part.kind, isRatedPage: true).apply(filter.wrappedValue, all), order = part == .songs ? songOrder : coverOrder
         let shown = order.sort(kept.found(by: find))
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -146,18 +89,19 @@ struct RatedPage: View {
                 HStack {
                     PageHeading(Rating.title)
                     Spacer()
-                    controls(shown)
+                    controls(shown, of: all)
                 }
                 tabs(parts).frame(maxWidth: 420)
                 #else
                 PageHeading(Rating.title)
                 tabs(parts)
-                if !all.isEmpty { HStack { Spacer(); controls(shown) } }
+                if !all.isEmpty { HStack { Spacer(); controls(shown, of: all) } }
                 #endif
+                if part != .playlists { PartFilterChips(filter: filter, kit: MusicFilter.kit(part.kind, isRatedPage: true)) }
                 if all.isEmpty {
                     if part == .songs, store.ratedSongs == nil, !store.isOffline { ProgressView().frame(maxWidth: .infinity, minHeight: 300) } else { empty(hearts) }
                 } else if shown.isEmpty {
-                    if find.isEmpty { NoneRated() } else { NothingFound(text: find) }
+                    if kept.isEmpty { PartFilterEmpty(filter: filter) } else { NothingFound(text: find) }
                 } else if part == .songs {
                     TrackList(tracks: shown, style: .mixed, title: Rating.title).environment(\.sortedBy, order.order)
                 } else {
@@ -169,21 +113,23 @@ struct RatedPage: View {
         .modifier(FindInPage(text: $find, prompt: say("Find in \(Rating.title)")))
     }
 
+    private var filter: Binding<PartFilter> { let part = part; return Binding { filters[part] ?? PartFilter() } set: { filters[part] = $0 } }
+
     private func tabs(_ parts: [Part]) -> some View {
         SwitchTabs(options: parts.map { ($0, $0.title) }, selection: part) { new in withAnimation(.smooth(duration: 0.25)) { part = new } }
     }
 
-    @ViewBuilder private func controls(_ shown: [Item]) -> some View {
+    @ViewBuilder private func controls(_ shown: [Item], of all: [Item]) -> some View {
         HStack(spacing: 8) {
             if part == .songs {
                 if !shown.isEmpty {
                     Button("Play", systemImage: "play.fill") { Player.shared.play(shown, shuffled: false, title: Rating.title) }.buttonStyle(QuietButton(round: true, small: true)).labelStyle(.iconOnly).help("Play all of them")
                     Button("Shuffle", systemImage: "shuffle") { Player.shared.play(shown, shuffled: true, title: Rating.title) }.buttonStyle(QuietButton(round: true, small: true)).labelStyle(.iconOnly).help("Play in random order")
                 }
-                RatingFilterMenu(filter: $filter, isRatedPage: true)
+                MusicFilterButton(filter: filter, items: all, kind: .track, isRatedPage: true)
                 SortMenu(sorting: $songOrder, options: SortOrder.options(for: .track).filter { $0 != .own })
             } else {
-                RatingFilterMenu(filter: $filter, isRatedPage: true)
+                if part != .playlists { MusicFilterButton(filter: filter, items: all, kind: part.kind, isRatedPage: true) }
                 ArrangeControls(order: $coverOrder, options: part == .playlists ? [.title, .rating, .added] : SortOrder.options(for: part.kind))
             }
         }

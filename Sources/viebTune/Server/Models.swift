@@ -45,6 +45,8 @@ struct Item: Codable, Hashable, Identifiable, Sendable {
     var playlistEntry: String?
     var summary: String?
     var genre: String?
+    /// If there is more than one.
+    var genres: [String]?
     var part: Part?
     /// How often you've played it.
     var plays: Int?
@@ -78,6 +80,8 @@ struct Item: Codable, Hashable, Identifiable, Sendable {
     var sortKey: String { titleSort ?? title }
     /// Ratings go to 10, shown as 5 stars.
     var stars: Double { (userRating ?? 0) / 2 }
+    var allGenres: [String] { genres ?? genre.map { [$0] } ?? [] }
+    static func several(_ genres: [String]) -> [String]? { genres.count > 1 ? genres : nil }
     var formatLabel: String {
         guard let part else { return "" }
         let codec = (part.codec == "pcm" ? part.container : part.codec) ?? part.container ?? ""
@@ -156,7 +160,7 @@ struct PlexRecord: Decodable {
             addedAt: int("addedAt"), lastViewedAt: int("lastViewedAt"), userRating: number("userRating"),
             count: int("leafCount") ?? int("childCount"), subtype: string("subtype"), smart: bool("smart"),
             playlistItemID: int("playlistItemID"), playlistEntry: nil, summary: string("summary"),
-            genre: records("Genre").first?.string("tag"), part: part,
+            genre: records("Genre").first?.string("tag"), genres: Item.several(records("Genre").compactMap { $0.string("tag") }), part: part,
             plays: int("viewCount"), listeners: int("ratingCount"))
     }
 }

@@ -58,7 +58,28 @@ final class Equalizer {
     private(set) var basis = UserDefaults.standard.string(forKey: "equalizerBasis") { didSet { UserDefaults.standard.set(basis, forKey: "equalizerBasis") } }
     var changed: Preset? { current == nil ? own.first { $0.name == basis } : nil }
 
-    func use(_ preset: Preset) { basis = own.contains(preset) ? preset.name : nil; bands = preset.bands; if !isOn, preset != Self.flat { isOn = true } }
+    /// Whoever chooses one wants to hear it, so that switches the equalizer on.
+    func use(_ preset: Preset) { basis = own.contains(preset) ? preset.name : nil; bands = preset.bands; if !isOn { isOn = true } }
+    /// Back to flat. Off stays off.
+    func reset() { basis = nil; bands = Self.flat.bands }
+
+    /// What a change can alter, to go back to it.
+    struct State: Equatable { let bands: [Double], basis: String?, isOn: Bool }
+    var state: State { State(bands: bands, basis: basis, isOn: isOn) }
+    func restore(_ old: State) { bands = old.bands; basis = old.basis; if isOn != old.isOn { isOn = old.isOn } }
+    /// Makes what has just been changed one step for ⌘Z, and that again one for ⇧⌘Z.
+    func remember(_ before: State, in undo: UndoManager?, returning: @escaping @MainActor (() -> Void) -> Void) {
+        let after = state
+        guard let undo, before != after else { return }
+        undo.registerUndo(withTarget: self) { eq in
+            MainActor.assumeIsolated {
+                let now = eq.state
+                // Switched on or off by hand since then, that stays.
+                returning { eq.restore(State(bands: before.bands, basis: before.basis, isOn: before.isOn != after.isOn ? before.isOn : now.isOn)) }
+                eq.remember(now, in: undo, returning: returning)
+            }
+        }
+    }
     func save(as name: String) {
         guard let name = free(name) else { return }
         own.append(Preset(name: name, bands: bands)); basis = name

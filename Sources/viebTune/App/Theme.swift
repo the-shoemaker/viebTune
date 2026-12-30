@@ -62,6 +62,12 @@ enum Route: Hashable {
     case covers(title: String, items: [Item], sort: SortOrder)
     case songs(title: String, items: [Item])
 
+    /// A collection's page carries what was known of it when it was opened. It's the same page if that has changed since.
+    func isSame(as other: Route) -> Bool {
+        if case .collection(let a) = self, case .collection(let b) = other { return a.ratingKey == b.ratingKey }
+        return self == other
+    }
+
     init?(_ item: Item) {
         switch item.kind {
         case .artist: self = .artist(id: item.ratingKey, name: item.title)
@@ -83,8 +89,17 @@ enum Route: Hashable {
 @MainActor @Observable
 final class Navigator {
     static let shared = Navigator()
-    var section: Route? = .home { didSet { if section != oldValue { path = []; search = ""; if stage { showStage(false) } } } }
+    var section: Route? = .home { didSet {
+        guard section != oldValue else { return }
+        #if os(macOS)
+        before = oldValue
+        #endif
+        path = []; search = ""
+        if stage { showStage(false) }
+    } }
     #if os(macOS)
+    /// Where you were before that.
+    @ObservationIgnored private var before: Route?
     var path: [Route] = [] { didSet { if path != oldValue { CoverFlight.shared.pathChanged(path.count) } } }
     var finder: Finder?
     #else
@@ -135,6 +150,8 @@ final class Navigator {
         leaving = nil
         if paths[place]?.last == route { paths[place]?.removeLast(); wentBack(in: place) }
     }
+    /// When the last page was opened, and how many there were before it.
+    @ObservationIgnored private var opened: (at: Double, depth: Int)?
     /// A page further in is on the screen, or still flies away. Until it's gone, the bell and the gear lie behind it.
     var showsPage = false
     /// Where the bell and the gear are, from the edges of the screen.
@@ -182,6 +199,10 @@ final class Navigator {
     var prompt: Prompt?
     /// The playlist editor, or what puts songs into one.
     var playlistSheet: PlaylistSheet?
+    /// The song whose info is shown.
+    var info: Item?
+    func showInfo(_ track: Item) { Haptics.tap(); withAnimation(Self.panelMotion) { info = track } }
+    func hideInfo() { withAnimation(.smooth(duration: 0.22)) { info = nil } }
     /// The Jellyfin sign-in sheet.
     var addsJellyfin = false
 
@@ -204,6 +225,13 @@ final class Navigator {
     func open(_ route: Route) {
         if stage { showStage(false) }
         #if os(iOS)
+        #if !STORE
+        trace("opens \(route.landing ?? "a page"), so far \(path.compactMap(\.landing))")
+        #endif
+        // Until the new page covers it, the one below still hears a second tap and would put another page on top.
+        let now = CACurrentMediaTime()
+        if let last = opened, last.depth < path.count, now - last.at < 0.4 { return }
+        opened = (now, path.count - (leaving?.place == place ? 1 : 0))
         if let gone = leaving, gone.place == place {
             // First it has to be gone: the same page can't come and go at once.
             Haptics.tap()
@@ -234,14 +262,22 @@ final class Navigator {
     /// A page that's gone: nobody stays on it.
     func leave(_ route: Route) {
         #if os(macOS)
-        if section == route { section = .home }
-        path.removeAll { $0 == route }
+        if let last = before, last.isSame(as: route) { before = nil }
+        if section?.isSame(as: route) == true { let last = before ?? .home; section = last; before = nil }
+        if path.contains(where: route.isSame) { path.removeAll(where: route.isSame) }
         #else
-        for place in paths.keys { paths[place]?.removeAll { $0 == route } }
-        if place == .page(route) { place = .home }
+        for place in paths.keys { paths[place]?.removeAll(where: route.isSame) }
+        if place.route?.isSame(as: route) == true { place = .home }
         #endif
     }
     func open(_ item: Item) { if let route = Route(item) { open(route) } }
+    /// One that was just made. On the Mac it's chosen in the sidebar, if that has it.
+    func show(playlist id: String) {
+        #if os(macOS)
+        if SidebarLayout.shared.shown(.playlists).contains(where: { $0.route == .playlist(id: id) }) { return choose(.playlist(id: id)) }
+        #endif
+        open(.playlist(id: id))
+    }
     /// The Requests page: in the sidebar on the Mac, under Library on iPhone.
     func openRequests() {
         #if os(macOS)
@@ -269,10 +305,26 @@ final class Navigator {
         withAnimation(Platform.reduceMotion ? .easeInOut(duration: 0.2) : Self.panelMotion, change)
     }
     /// How the side panels and the stage come and go.
-    static let panelMotion = Animation.spring(response: 0.55, dampingFraction: 0.86)
+    static let panelMotion = Animation.spring(response: 0.42, dampingFraction: 0.88)
     /// The queue can stay open beside the big lyrics.
     #if os(macOS)
-    func showStage(_ on: Bool) { animate { stage = on; if on, panel == .lyrics { panel = .none } } }
+    func showStage(_ on: Bool) { move(to: on) { if on, panel == .lyrics { panel = .none } } }
+    /// While the big player comes or goes: what the title bar showed before. Building its buttons anew takes three pictures' time, so that waits until everything has arrived.
+    private(set) var flight: (stage: Bool, panel: SidePanel)?
+    @ObservationIgnored private var flights = 0
+    private func move(to on: Bool, _ change: () -> Void) {
+        guard on != stage, !Platform.reduceMotion else { return animate { stage = on; change() } }
+        flights += 1
+        let mine = flights
+        var now = Transaction(animation: nil)
+        now.disablesAnimations = true
+        withTransaction(now) { if flight == nil { flight = (stage, panel) } }
+        // The first picture takes this long to build. Without the wait, the movement would be a good part of the way along when it's finally seen.
+        withAnimation(Self.panelMotion.delay(on ? 0.06 : 0.035), completionCriteria: .logicallyComplete) { stage = on; change() } completion: { [weak self] in
+            guard let self, flights == mine else { return }
+            withTransaction(now) { self.flight = nil }
+        }
+    }
     #else
     func showStage(_ on: Bool) { setStage(on, speed: 0) }
     /// The speed is that of a finger that lets go, downwards.
@@ -298,6 +350,11 @@ final class Navigator {
     /// Between the stage and the side panel.
     func moveLyrics(beside: Bool) {
         lyricsBeside = beside
-        animate { stage = !beside; if beside { panel = .lyrics } else if panel == .lyrics { panel = .none } }
+        let change = { [self] in if beside { panel = .lyrics } else if panel == .lyrics { panel = .none } }
+        #if os(macOS)
+        move(to: !beside, change)
+        #else
+        animate { stage = !beside; change() }
+        #endif
     }
 }

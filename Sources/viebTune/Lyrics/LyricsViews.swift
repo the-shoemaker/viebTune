@@ -33,6 +33,8 @@ struct EdgeFadeMask: View {
             let x = CGFloat(i) / CGFloat(samples)
             stops.append(.init(color: .black.opacity(1 - ease(x)), location: (h - bClear - bFade + bFade * x) / h))
         }
+        // Without a fade below, it goes right up to the edge.
+        if bottomClear + bottomFade <= 0 { return Array(stops.prefix(samples + 2)) }
         stops.append(.init(color: .clear, location: 1))
         return stops
     }
@@ -137,9 +139,9 @@ struct SyncedLyricsView: View {
                     // known, then fade in: no visible jump.
                     DispatchQueue.main.async {
                         scroll(proxy, size: geo.size, animated: false)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                             scroll(proxy, size: lastSize ?? geo.size, animated: false)
-                            withAnimation(.easeOut(duration: 0.35)) { positioned = true }
+                            withAnimation(.easeOut(duration: 0.24)) { positioned = true }
                         }
                     }
                 }

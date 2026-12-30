@@ -62,19 +62,25 @@ struct SideLabel: View {
     }
 }
 
-/// Rows fade away slowly over the last stretch and are gone a little way into the row pinned below them.
-struct FadesAtFoot: ViewModifier {
+/// Rows fade away slowly over the last stretch and are gone a little way into the row pinned below them, and the same under the search field above.
+struct FadesAtEnds: ViewModifier {
     /// What a list leaves free at its end, so the last entry stands clear of the fade.
     static let room: CGFloat = 40
     private static let length: CGFloat = 76, under: CGFloat = 26
+    /// How much of the upper fade shows: nothing is pale before it's scrolled.
+    @State private var scrolled = 0.0
     func body(content: Content) -> some View {
         content.mask {
             VStack(spacing: 0) {
+                Color.black.opacity(1 - scrolled).frame(height: 300 - Self.under)
+                PartFade.edge(.top, strength: scrolled).frame(height: Self.length)
                 Color.black
                 LinearGradient(stops: (0...10).map { i in let x = Double(i) / 10; return .init(color: .black.opacity(1 - x * x * (3 - 2 * x)), location: x) }, startPoint: .top, endPoint: .bottom).frame(height: Self.length)
             }
             .padding(.top, -300).padding(.bottom, -Self.under)
         }
+        .scrollEdgeEffectHidden(true, for: .top)
+        .onScrollGeometryChange(for: Double.self) { min(max(($0.contentOffset.y + $0.contentInsets.top) / 30, 0), 1) } action: { scrolled = $1 }
     }
 }
 
@@ -103,14 +109,14 @@ struct Sidebar: View {
                     }
                 }
             }
-            .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, FadesAtFoot.room)
+            .padding(.horizontal, 10).padding(.top, 4).padding(.bottom, FadesAtEnds.room)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .contextMenu { Button("Customize Sidebar…", systemImage: "sidebar.left", action: customize) }
         }
         .scrollIndicators(.never)
-        // Entries fade away towards the settings instead of lying under them. At the top the title bar does that.
-        .modifier(FadesAtFoot())
+        // Entries fade away behind the settings and the search field instead of being cut off there.
+        .modifier(FadesAtEnds())
         .background { SidebarMaterial().ignoresSafeArea() }
         .searchable(text: $nav.search, placement: .sidebar, prompt: "Search")
         .searchFocused($searching)

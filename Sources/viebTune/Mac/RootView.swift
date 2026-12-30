@@ -53,6 +53,7 @@ private struct Detail: View {
 
     var body: some View {
         let stage = nav.stage, pages = pages, open = nav.panel != .none
+        let title = nav.flight ?? (stage, nav.panel)
         let shift: CGFloat = Platform.reduceMotion ? 0 : 22
         // The panel takes room from what's beside it as long as enough is left. Otherwise it lies over it.
         let panel = SidePanelView.width, left = width - panel, room = Room(page: left >= 600, stage: left >= 270)
@@ -88,16 +89,19 @@ private struct Detail: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: PlayerBar.height) }
             .accessibilityHidden(stage)
             .padding(.trailing, open && room.page ? panel : 0)
-            if stage { Stage(space: space).padding(.trailing, open && room.stage ? panel : 0).transition(.opacity) }
+            // On top on its way out as well. Without the numbers, the system puts what leaves behind the page, and that would jump out in front.
+            if stage { Stage(space: space).padding(.trailing, open && room.stage ? panel : 0).transition(.opacity).zIndex(1) }
             if open {
                 SidePanelView(space: space, underBar: !stage && !room.page)
                     .frame(width: panel)
                     .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .zIndex(2)
             }
         }
         .overlay(alignment: .bottom) { SelectionBar().padding(.bottom, PlayerBar.height + 12).padding(.trailing, open && room.page ? panel : 0) }
         .overlay(alignment: .bottom) { if !stage { PlayerBar(space: space, total: width, inset: open && room.page ? panel : 0).transition(.opacity) } }
+        .overlay { TravellingCover(space: space, wide: width - (open && room.stage ? panel : 0) > 760) }
         .animation(Navigator.panelMotion, value: room)
         // Whatever a page would like to have: it never makes itself wider than the window.
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
@@ -107,14 +111,14 @@ private struct Detail: View {
             // Always there, so it can fade instead of popping in.
             ToolbarItem(placement: .navigation) { BackButton(shown: !nav.path.isEmpty && !stage) }.sharedBackgroundVisibility(.hidden)
             // Real toolbar buttons: macOS keeps clicks in the title bar from reaching anything else.
-            if !stage, let finder = nav.finder, finder.page == pages.last?.id { ToolbarItem(placement: .primaryAction) { FindField(finder: finder).id(finder.id) }; ToolbarSpacer(.fixed, placement: .primaryAction) }
+            if !title.stage, let finder = nav.finder, finder.page == pages.last?.id { ToolbarItem(placement: .primaryAction) { FindField(finder: finder).id(finder.id) }; ToolbarSpacer(.fixed, placement: .primaryAction) }
             // On Home: what's new, a real toolbar button with the system's glass, as in GlassFin.
-            if !stage, nav.panel == .none, nav.path.isEmpty, nav.section == .home { ToolbarItem(placement: .primaryAction) { ActivityBell() } }
-            if stage {
+            if !title.stage, title.panel == .none, nav.path.isEmpty, nav.section == .home { ToolbarItem(placement: .primaryAction) { ActivityBell() } }
+            if title.stage {
                 ToolbarItem(placement: .primaryAction) { StageTools(roomy: width > 340 + StageTools.lyrics + 250) }.sharedBackgroundVisibility(.hidden)
             } else {
-                if nav.panel == .lyrics { ToolbarItemGroup(placement: .primaryAction) { LyricsTools(stage: false) } }
-                if nav.panel == .queue {
+                if title.panel == .lyrics { ToolbarItemGroup(placement: .primaryAction) { LyricsTools(stage: false) } }
+                if title.panel == .queue {
                     // As wide as the panel below, so the tabs start at its left edge. The padding keeps the buttons before it off that edge.
                     ToolbarItem(placement: .primaryAction) { QueueTabs().modifier(ArrivesWhole()).frame(width: Player.shared.undoable == nil ? 250 : 214, alignment: .leading).padding(.leading, 12) }.sharedBackgroundVisibility(.hidden)
                     ToolbarItemGroup(placement: .primaryAction) {

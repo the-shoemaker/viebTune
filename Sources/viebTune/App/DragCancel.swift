@@ -27,6 +27,11 @@ import Carbon.HIToolbox
         #endif
     }
 
+    #if DEV
+    /// The key itself needs a hand or a permission.
+    func pretendEscape() { escape() }
+    #endif
+
     private func escape() {
         let cancel = cancel
         ended()

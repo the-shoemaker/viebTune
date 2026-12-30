@@ -4,7 +4,7 @@ import SwiftUI
 #if os(macOS)
 private let margin: CGFloat = 22, listEnd: CGFloat = 40
 /// How far the list goes on under the buttons above and the player below, fading out on the way.
-private let above: CGFloat = 26, below: CGFloat = 0
+private let above: CGFloat = 26, below: CGFloat = 0, bar: CGFloat = 30
 #else
 private let margin: CGFloat = 24, listEnd: CGFloat = 118
 private let above: CGFloat = 64, below: CGFloat = 40
@@ -12,12 +12,25 @@ private let above: CGFloat = 64, below: CGFloat = 40
 
 /// The current song, your own picks, the rest of the album or playlist, and autoplay. Plus what you've heard.
 struct QueueView: View {
+    /// On the Mac: the play bar lies over the lower end. Otherwise the window ends there, and the list goes right up to that.
+    var underBar = false
     private var player: Player { .shared }
     private var nav: Navigator { .shared }
+    /// The list you don't see is there too, a moment later. Made only when you switch, it would hold up the switch itself.
+    @State private var hasBoth = false
+
+    @ViewBuilder private func list(_ isHistory: Bool) -> some View {
+        let shown = nav.queueHistory == isHistory
+        if shown || hasBoth {
+            Group { if isHistory { HistoryList() } else { QueueList() } }
+                .opacity(shown ? 1 : 0).allowsHitTesting(shown).accessibilityHidden(!shown).transition(.opacity)
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
-            Group { if nav.queueHistory { HistoryList().transition(.opacity) } else { QueueList().transition(.opacity) } }
+            ZStack { list(false); list(true) }
+                .task { try? await Task.sleep(for: .seconds(0.8)); if !Task.isCancelled { hasBoth = true } }
                 .contentMargins(.top, above, for: .scrollContent)
                 // Songs dissolve slowly behind the buttons above and the player below.
                 #if os(iOS)
@@ -25,8 +38,9 @@ struct QueueView: View {
                 .mask(EdgeFadeMask(topClear: 36, topFade: 28, bottomClear: 0, bottomFade: 176))
                 .padding(.bottom, -below)
                 #else
-                .mask(EdgeFadeMask(topClear: 0, topFade: 48, bottomClear: 0, bottomFade: 64))
-                .padding(.top, -above)
+                .contentMargins(.bottom, underBar ? bar : 0, for: .scrollContent)
+                .mask(EdgeFadeMask(topClear: 0, topFade: 84, bottomClear: 0, bottomFade: underBar ? 64 + bar : 0))
+                .padding(.top, -above).padding(.bottom, underBar ? -bar : 0)
                 #endif
             // On the Mac these are in the title bar, above the list.
             #if os(iOS)
@@ -101,10 +115,16 @@ private struct HistoryList: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(player.history.reversed()) { entry in
-                        QueueRow(entry: entry, play: { player.replay(entry) }, menu: AnyView(menu(entry)))
-                            .frame(height: QueueList.rowHeight)
+                        #if os(macOS)
+                        let row = QueueRow(entry: entry, play: { player.replay(entry) }, menu: AnyView(menu(entry)), click: { if $0 == 2 { player.replay(entry) } })
+                        #else
+                        let row = QueueRow(entry: entry, play: { player.replay(entry) }, menu: AnyView(menu(entry)))
+                        #endif
+                        row.frame(height: QueueList.rowHeight)
                             .itemMenu { menu(entry) }
-                            .onTapGesture(count: QueueList.activationClicks) { player.replay(entry) }
+                            #if os(iOS)
+                            .onTapGesture { player.replay(entry) }
+                            #endif
                             .modifier(RowSwipes(item: entry.track, margin: margin))
                     }
                 }
@@ -121,10 +141,9 @@ private struct HistoryList: View {
 /// Only rows near the visible part exist.
 private struct QueueList: View {
     #if os(macOS)
-    static let rowHeight: CGFloat = 52, activationClicks = 2
+    static let rowHeight: CGFloat = 52
     #else
     static var rowHeight: CGFloat { 60 * TextScale.now }
-    static let activationClicks = 1
     #endif
 
     private enum Slot: Identifiable {
@@ -153,13 +172,27 @@ private struct QueueList: View {
         let id: UUID
         /// Where in the row you grabbed it.
         let grab: CGFloat
-        /// Pointer position inside the visible area.
-        var pointer: CGFloat
         /// The slot (of those not being dragged) it would go in front of.
         var target: Int
         /// How far down the list was when you picked it up.
         let scrolled: CGFloat
     }
+
+    /// What changes with every movement. Only the song in your hand looks at it: with the list doing so, all rows were made anew each time,
+    /// and sorting stuttered.
+    @MainActor @Observable final class Motion {
+        /// Where the lifted song is.
+        var lifted: CGFloat = 0
+        /// Pointer position inside the visible area.
+        @ObservationIgnored var pointer: CGFloat = 0
+        /// How far the list is scrolled.
+        @ObservationIgnored var offset: CGFloat = 0
+    }
+    private struct Follows: ViewModifier {
+        let motion: Motion, lifted: Bool, y: CGFloat
+        func body(content: Content) -> some View { content.offset(y: lifted ? motion.lifted : y) }
+    }
+    @State private var motion = Motion()
 
     private var player: Player { .shared }
     @State private var drag: Drag?
@@ -173,7 +206,9 @@ private struct QueueList: View {
     @State private var selection: Set<UUID> = []
     @State private var anchor: UUID?
     @State private var scroll = ScrollPosition(edge: .top)
-    @State private var offset: CGFloat = 0
+    /// Roughly, for which rows have to exist.
+    @State private var seen: CGFloat = 0
+    private var offset: CGFloat { motion.offset }
     @State private var viewport: CGFloat = 600
     /// Kept free above the first row. The list counts from below it when it's told where to go, but not when it tells where it is.
     @State private var inset: CGFloat = 0
@@ -243,7 +278,7 @@ private struct QueueList: View {
                             .opacity(waits(item.slot) ? 0.38 : 1).animation(.smooth(duration: 0.35), value: waits(item.slot))
                             .frame(height: item.slot.height)
                             .scaleEffect(lifted ? 1.025 : 1)
-                            .offset(y: item.y)
+                            .modifier(Follows(motion: motion, lifted: lifted, y: item.y))
                             .zIndex(lifted || returning != nil && item.slot.entryID == returning ? 1 : 0)
                             // The lifted song sticks to the pointer, the others glide aside.
                             .animation(lifted ? nil : .spring(response: 0.3, dampingFraction: 0.82), value: item.y)
@@ -256,8 +291,9 @@ private struct QueueList: View {
             .coordinateSpace(.named("queue"))
             .scrollPosition($scroll)
             .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in
-                offset = rect.minY
-                viewport = rect.height
+                motion.offset = rect.minY
+                if abs(rect.minY - seen) > 200 { seen = rect.minY }
+                if viewport != rect.height { viewport = rect.height }
                 if drag != nil { retarget() }
             }
             #if os(iOS)
@@ -290,11 +326,11 @@ private struct QueueList: View {
     /// Rows near the visible part with their positions, leaving a gap where the dragged song would land.
     private func place(_ slots: [Slot]) -> (items: [Placed], height: CGFloat) {
         var items: [Placed] = []
-        let window = (offset - 400)...(offset + viewport + 400)
+        let window = (seen - 600)...(seen + viewport + 600)
         var y: CGFloat = 0, k = 0
         for slot in slots {
             if let drag, slot.entryID == drag.id {
-                items.append(Placed(slot: slot, y: top(drag, slots)))
+                items.append(Placed(slot: slot, y: 0))
                 continue
             }
             if let drag, k == drag.target { y += Self.rowHeight }
@@ -310,7 +346,7 @@ private struct QueueList: View {
     private func top(_ drag: Drag, _ slots: [Slot]) -> CGFloat {
         let first = slots.prefix(1).reduce(0) { $0 + $1.height }
         let last = slots.reduce(0) { $0 + $1.height } - Self.rowHeight
-        let wanted = offset + drag.pointer - drag.grab
+        let wanted = offset + motion.pointer - drag.grab
         // A little give at both ends instead of a hard stop.
         if wanted < first { return first - min((first - wanted) * 0.15, 10) }
         if wanted > last { return last + min((wanted - last) * 0.15, 10) }
@@ -321,6 +357,7 @@ private struct QueueList: View {
         guard var now = drag else { return }
         let slots = slots
         let y = top(now, slots)
+        if motion.lifted != y { motion.lifted = y }
         var best = now.target, distance = CGFloat.infinity, current = CGFloat.infinity, at: CGFloat = 0
         let others = slots.filter { $0.entryID != now.id }
         for k in 0...others.count {
@@ -356,7 +393,7 @@ private struct QueueList: View {
         guard !cancelled else { return }
         if drag == nil { begin(entry, at: start) }
         guard drag?.id == entry.id else { return }
-        drag?.pointer = y
+        motion.pointer = y
         retarget()
         scrollAtEdges()
     }
@@ -367,8 +404,9 @@ private struct QueueList: View {
         guard let i = slots.firstIndex(where: { $0.entryID == entry.id }) else { return }
         let y = slots[..<i].reduce(0) { $0 + $1.height }
         let pointer = pointer ?? y - offset + Self.rowHeight / 2
+        motion.pointer = pointer; motion.lifted = y
         withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
-            drag = Drag(id: entry.id, grab: offset + pointer - y, pointer: pointer, target: i, scrolled: offset)
+            drag = Drag(id: entry.id, grab: offset + pointer - y, target: i, scrolled: offset)
             selection = []
         }
         returning = nil
@@ -426,7 +464,7 @@ private struct QueueList: View {
             while !Task.isCancelled, let drag {
                 let zone: CGFloat = 56
                 let top = zone + above, bottom = viewport - zone - below
-                let speed = drag.pointer < top ? drag.pointer - top : drag.pointer > bottom ? drag.pointer - bottom : 0
+                let speed = motion.pointer < top ? motion.pointer - top : motion.pointer > bottom ? motion.pointer - bottom : 0
                 if speed != 0 {
                     let end = max(-inset, slots.reduce(0) { $0 + $1.height } + listEnd - viewport)
                     let new = min(max(offset + min(max(speed, -70), 70) * 0.16, -inset), end)
@@ -454,14 +492,15 @@ private struct QueueList: View {
             let lifted = drag?.id == entry.id
             Group {
                 #if os(macOS)
-                QueueRow(entry: entry, remove: { remove([entry.id]) }, play: { player.jump(to: entry) }, menu: AnyView(menu(entry)))
+                QueueRow(entry: entry, remove: { remove([entry.id]) }, play: { player.jump(to: entry) }, menu: AnyView(menu(entry)), click: { if $0 == 2 { player.jump(to: entry) } else { select(entry) } },
+                         chosen: selection.contains(entry.id) ? selection.count : 0)
+                    .equatable()
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(selection.contains(entry.id) ? 0.12 : 0)).padding(.horizontal, 10))
                     .background { if lifted { lift } }
-                    .onTapGesture(count: 2) { player.jump(to: entry) }
-                    .simultaneousGesture(TapGesture().onEnded { select(entry) })
                     .gesture(dragGesture(entry))
                 #else
-                QueueRow(entry: entry, tap: { if !touch.isBusy, drag == nil { Haptics.tap(); player.jump(to: entry) } }, press: AnyView(menu(entry)), handle: hold(entry))
+                QueueRow(entry: entry, tap: { if !touch.isBusy, drag == nil { Haptics.tap(); player.jump(to: entry) } }, press: AnyView(menu(entry)), handle: hold(entry), isLifting: drag != nil)
+                    .equatable()
                     .background { if lifted { lift } }
                     .modifier(SwipePills(queueing: SwipeChoice(title: say("Move to Front"), symbol: "text.line.first.and.arrowtriangle.forward", color: .indigo) { withAnimation(.smooth(duration: 0.3)) { player.promote([entry.id], first: true) } },
                                          trailing: SwipeChoice(title: say("Remove from Queue"), symbol: "minus.circle", color: .red) { remove([entry.id]) },
@@ -538,7 +577,9 @@ private struct QueueList: View {
     }
 }
 
-private struct QueueRow: View {
+private struct QueueRow: View, @MainActor Equatable {
+    /// What it does always concerns its own song, so only this decides whether it has to be made anew.
+    static func == (a: QueueRow, b: QueueRow) -> Bool { a.entry == b.entry && a.isCurrent == b.isCurrent && a.chosen == b.chosen && a.isLifting == b.isLifting }
     let entry: Player.Entry
     var isCurrent = false
     var remove: (() -> Void)?
@@ -550,8 +591,18 @@ private struct QueueRow: View {
     #if os(iOS)
     var handle: HoldDrag?
     #endif
-    @State private var hovering = false
-    @State private var touched = false
+    #if os(macOS)
+    /// One click, or the second one of a double click. Counted here: with a gesture for two, the system holds every button in the row back
+    /// until it's sure that no second click is coming, and removing a song took most of a second.
+    var click: ((Int) -> Void)?
+    @State private var clicked = 0.0
+    @State private var overButtons = false
+    #endif
+    /// How many songs are chosen, if it's one of them: its menu is for all of them.
+    var chosen = 0
+    var isLifting = false
+    @State private var hovering = AppInfo.pretendsHover
+    @State private var touched = AppInfo.pretendsHover
     #if os(macOS)
     private let isTouch = false
     #else
@@ -575,6 +626,14 @@ private struct QueueRow: View {
         .frame(maxHeight: .infinity)
         .contentShape(Rectangle())
         .onHover { hovering = $0; if $0 { touched = true } }
+        #if os(macOS)
+        .simultaneousGesture(TapGesture().onEnded {
+            guard let click, !overButtons else { return }
+            let now = ProcessInfo.processInfo.systemUptime, isSecond = now - clicked < NSEvent.doubleClickInterval
+            clicked = isSecond ? 0 : now
+            click(isSecond ? 2 : 1)
+        }, isEnabled: click != nil)
+        #endif
     }
 
     private var main: some View {
@@ -617,6 +676,9 @@ private struct QueueRow: View {
                         }
                     }
                     .opacity(showsButtons || isTouch ? 1 : 0)
+                    #if os(macOS)
+                    .onHover { overButtons = $0 }
+                    #endif
                 }
             }
             .frame(width: 58, alignment: .trailing)

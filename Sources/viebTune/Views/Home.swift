@@ -489,7 +489,8 @@ struct HomeEditor: View {
     @Bindable private var layout = HomeLayout.shared
     @Environment(\.dismiss) private var dismiss
     private enum Step: Hashable { case edit(UUID), origin(UUID) }
-    @State private var path: [Step] = []
+    /// Right at the shelf that was asked for. Going there only once the list is on the screen, it would slide away in the middle of opening.
+    @State private var path: [Step] = HomeLayout.shared.edited.map { [.edit($0)] } ?? []
     @State private var draft = HomeShelf()
     @State private var choosing = false
 
@@ -515,7 +516,7 @@ struct HomeEditor: View {
         #if os(macOS)
         .frame(width: 500, height: 580)
         #endif
-        .onAppear { if let id = layout.edited { path = [.edit(id)]; layout.edited = nil } }
+        .onAppear { layout.edited = nil }
     }
 
     private func title(_ step: Step?) -> String {
