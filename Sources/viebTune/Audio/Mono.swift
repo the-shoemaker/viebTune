@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// Both channels as one: for everything, or for single songs with odd stereo (old recordings, some remasters).
-/// A song is remembered by its exact file, so other versions of it stay as they are. Kept on this device: servers have no place for it.
+/// A song is remembered by its exact file, so other versions of it stay as they are. Servers have no place for it: it's kept here, and with SettingsSync on your other devices.
 @MainActor @Observable
 final class Mono {
     static let shared = Mono()
@@ -16,7 +16,11 @@ final class Mono {
     func applies(to track: Item) -> Bool { everything || has(track) }
     func set(_ track: Item, _ on: Bool) {
         guard let name = name(track) else { return }
-        if on { songs.insert(name) } else { songs.remove(name) }
+        take([(name, on)])
+    }
+    /// Also from your other devices.
+    func take(_ news: [(name: String, on: Bool)]) {
+        for (name, on) in news { if on { songs.insert(name) } else { songs.remove(name) } }
         UserDefaults.standard.set(Array(songs), forKey: "monoSongs")
         Player.shared.soundChanged()
     }

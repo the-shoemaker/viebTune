@@ -33,6 +33,86 @@ struct Release: Identifiable {
     #endif
 
     private static let every = [
+        Release(version: "1.15.0", day: (2026, 12, 31), time: (1, 44), headline: "The same on all your devices", groups: [
+            .init(kind: .new, notes: [
+                "Your settings on all your devices: turn on Sync Settings and Folders in the settings under Servers, on each device. Playlist folders, pins, Home, sidebar, saved filters, smart playlists, accent color, playback and lyrics are the same everywhere then, a few seconds after you change them.",
+                "All of it is kept on your own Plex or Jellyfin server and nowhere else. It works for as many devices as you like, also without a connection: what you change on the way arrives later. What fits a device rather than you stays on each one, for example light or dark, sizes and downloads.",
+                "The menus Add to Playlist and Add to Collection show a check mark where an album, artist or song is already in. A dash means that only a part of it is.",
+                "Hold an album, a playlist or a song on the watch, and a menu opens: play it next, add it to the queue or to a playlist, rate it, download it, or go to its album or artist. In the queue, you remove songs the same way.",
+            ]),
+            .init(kind: .better, notes: [
+                "Nothing lands in a playlist twice by accident: viebTune says that it’s already in there, and Add Again does it anyway. If only some of the songs are new, those are added.",
+                "Messages on the Mac appear over the middle of the player, also with the sidebar and the queue open. They used to be in the middle of the window.",
+                "When you open a pinned album on Home, its cover keeps its round corners and its shadow on the way to the page and back.",
+                "The watch app is more colorful. The first page shows what’s playing and your covers, albums, artists and playlists lie on their own picture, and lists have a color each.",
+                "Tap the cover in the player on the watch, and only the cover, the title and one button stay. The volume is a slim bar now, and the screen dims without a jump.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "The watch only found lyrics that are on your server. Now it looks for them the way your iPhone does.",
+                "Removing the last download on the watch could close the app.",
+            ]),
+        ]),
+        Release(version: "1.14.0", day: (2026, 12, 30), time: (22, 10), headline: "viebTune on your wrist", groups: [
+            .init(kind: .new, notes: [
+                "An app for Apple Watch, for watchOS 26 and newer. It plays from your server or from its own downloads and needs no iPhone nearby. Open it once with your iPhone around, and it knows your servers, libraries and pins.",
+                "Download albums, playlists, artists and songs to the watch, as many as fit. You choose them on the watch or on the iPhone, in the menu of every album. Its storage page shows what takes up how much room, and a swipe removes it.",
+                "The player on the watch has the cover on the whole screen, the volume on the Digital Crown, lyrics that move along, the queue, rating, shuffle, repeat and the sleep timer. Press the time line, and the crown moves through the song.",
+                "With an Apple Watch, the iPhone’s settings show what’s on it and how much room is left, and you can remove things from there.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "Downloads in a smaller quality stayed as big as the original. They’re made smaller again.",
+                "Covers of downloaded music could be missing without a connection if you closed the app right after downloading. They’re fetched the next time you open it.",
+            ]),
+        ]),
+        Release(version: "1.13.0", day: (2026, 12, 30), time: (21, 10), headline: "Widgets", groups: [
+            .init(kind: .new, notes: [
+                "Now Playing as a widget, on iPhone, iPad and Mac: cover, title and time, with buttons that work right there. The large size also shows the next songs or your pinned music, and a press plays them.",
+                "Your Music shows covers from your library: recently played or added, pinned, most played, playlists, or what you choose yourself. A press plays an album without opening viebTune.",
+                "One Press is a widget for a single album, artist, playlist, collection or song.",
+                "Set up every widget by editing it: its look, an extra button such as Favorite, Shuffle or Speaker, and what a press opens. The speaker button leads right to where you choose it.",
+                "On iPhone, there are small ones for the Lock Screen, and buttons for Control Center: play or pause, favorite the song, or play music you’ve chosen.",
+            ]),
+        ]),
+        Release(version: "1.12.0", day: (2026, 12, 30), time: (20, 15), headline: "Siri and Shortcuts", groups: [
+            .init(kind: .new, notes: [
+                "Ask Siri for music from your library, for example “Play Late Nights in viebTune”: an album, an artist, a playlist, a collection or a song. It also finds names that are heard a little wrong.",
+                "In the Shortcuts app, viebTune can play music, add it to the queue, shuffle your library, go on where you stopped, start a radio, set the sleep timer, favorite the song and tell you what’s playing. Use it in an automation, for example a playlist that starts in your car.",
+            ]),
+        ]),
+        Release(version: "1.11.0", day: (2026, 12, 30), time: (19, 51), headline: "Take your library with you", groups: [
+            .init(kind: .new, notes: [
+                "Export your whole library into one file: playlists, collections, ratings, folders, sidebar, Home and settings. Import it in a library with the same music, on this server or another one, and it looks the same there.",
+                "Export a single playlist from its menu: for viebTune, as M3U for nearly every music player, or as a table (CSV).",
+                "Import playlists from other apps: M3U, CSV, XSPF and the XML file of Apple Music. viebTune finds the songs in your library, even if they’re written a little differently.",
+                "Songs that are missing after an import are on a list in the settings, with their covers. Once one is in your library, it goes to its place in the playlist by itself.",
+                "Connected to Lidarr, you can request the missing ones there, one album or all at once.",
+                "Choose the speaker on the Mac: press the volume button. Only viebTune’s sound goes there, the rest of the Mac stays where it is. If your headphones disconnect, the music stops instead of playing out loud.",
+                "Pin albums, artists, songs, playlists and collections to Home on iPhone. They’re on a shelf at the top, and you can sort them by pressing its heading.",
+            ]),
+        ]),
+        Release(version: "1.10.0", day: (2026, 12, 30), time: (18, 50), headline: "Playlists, your way", groups: [
+            .init(kind: .new, notes: [
+                "Smart playlists fill themselves by your rules, for example “rock from the nineties, not played in a year, 50 songs at most”. You see right away which songs fit, and you can change the rules later. On Plex, the server keeps them up to date itself.",
+                "Turn any filter or search into a playlist: either with the songs that are there now, or as a smart one that keeps up.",
+                "Folders for playlists, on their page and in the sidebar of the Mac, where you drag them in and out. They’re only on this device, as servers don’t have folders.",
+                "Suggestions below a playlist, in a box of their own, with a button for others. If you don’t want them, switch them off right there or in the settings under Playback.",
+                "Playlists and collections have a description, and your own picture can be moved and zoomed until it fits. Drop one on it, paste it, or choose it from your photos.",
+                "In the menu of a playlist under Organize: duplicate, merge with others, find doubles, and a smooth order. For that, viebTune listens to a bit of every song and puts those that go well together next to each other.",
+            ]),
+            .init(kind: .better, notes: [
+                "Drag songs to another place right on the page of a playlist, several at once too, and albums on the page of a collection. Playlists and collections each remember how you sorted them.",
+            ]),
+        ]),
+        Release(version: "1.9.4", day: (2026, 12, 30), time: (17, 22), headline: "Fine-tuned lyrics", groups: [
+            .init(kind: .better, notes: [
+                "The options for the lyrics are a small panel now that stays open while you change things. The timing is in one line: minus, plus, and a press on the number takes it back. Hold a button to go faster.",
+                "The buttons at the top right of the Mac’s window keep their size and place when the lyrics or the queue move between the side and the big player.",
+            ]),
+            .init(kind: .fixed, notes: [
+                "The cover in the big player on the Mac could be missing.",
+                "The karaoke panel on iPhone is readable over every cover.",
+            ]),
+        ]),
         Release(version: "1.9.3", day: (2026, 12, 30), time: (14, 33), headline: "Smoother pages", groups: [
             .init(kind: .better, notes: [
                 "Pages open more smoothly on the Mac, and scrolling is smooth right away. Until now, the app stayed busy with the movement for another half second after it looked finished.",

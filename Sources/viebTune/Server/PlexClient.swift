@@ -135,18 +135,24 @@ struct PlexUser: Identifiable, Equatable, Sendable { let id: String, name: Strin
 
 enum PlexAccount {
     struct Pin: Sendable {
-        let id: String
+        let id: String, code: String
         let url: URL
     }
 
     static func requestPin() async throws -> Pin {
-        let data = try await HTTP.data("POST", HTTP.url("https://plex.tv/api/v2/pins", [("strong", "true")]), headers: PlexIdentity.headers(token: nil))
+        #if os(watchOS)
+        // Four letters, short enough to be typed in somewhere else.
+        let kind: [(String, String)] = []
+        #else
+        let kind = [("strong", "true")]
+        #endif
+        let data = try await HTTP.data("POST", HTTP.url("https://plex.tv/api/v2/pins", kind), headers: PlexIdentity.headers(token: nil))
         let record = try JSONDecoder().decode(PlexRecord.self, from: data)
         guard let id = record.string("id"), let code = record.string("code") else { throw PlexError.badResponse }
         // No forwardUrl: with an app's own address Plex opens its web app instead of the approval page.
         let query = HTTP.url("https://x/", [("clientID", PlexIdentity.clientID), ("code", code), ("context[device][product]", PlexIdentity.product)])?.query(percentEncoded: true) ?? ""
         guard let url = URL(string: "https://app.plex.tv/auth#?\(query)") else { throw PlexError.badResponse }
-        return Pin(id: id, url: url)
+        return Pin(id: id, code: code, url: url)
     }
 
     /// The account token once the sign-in was approved in the browser.
@@ -260,6 +266,8 @@ struct PlexClient: MusicClient {
 
     private static let leanItems = [("excludeElements", "Collection,Director,Image,UltraBlurColors"), ("excludeFields", "art,guid,summary,studio,updatedAt")]
 
+    private static let leanLists = [("excludeElements", "Collection,Director,Image,UltraBlurColors"), ("excludeFields", "art,guid,studio,updatedAt")]
+
     var headers: [String: String] { PlexIdentity.headers(token: token) }
     var usesHearts: Bool { false }
     var tagKinds: [TagKind] { TagKind.allCases }
@@ -277,6 +285,39 @@ struct PlexClient: MusicClient {
 
     private func send(_ method: String, _ path: String, _ query: [(String, String)] = []) async throws {
         try await HTTP.data(method, HTTP.url(baseURL + path, query), headers: headers)
+    }
+
+    // Settings of this app. Plex has no place for them, so they're what's written about a playlist, which every user has for themselves.
+
+    static let notesTitle = "viebTune Settings"
+    /// Which playlist it is, by server and sign-in. It's asked for often.
+    private final class Known: @unchecked Sendable {
+        private let lock = NSLock()
+        private var ids: [String: String] = [:]
+        subscript(_ place: String) -> String? { get { lock.withLock { ids[place] } } set { lock.withLock { ids[place] = newValue } } }
+    }
+    private static let known = Known()
+    private func notesList() async throws -> PlexRecord? {
+        let place = serverID + token
+        if let id = Self.known[place], let one = try? await container("/playlists/" + id, keep: false).records("Metadata").first, one.string("title") == Self.notesTitle { return one }
+        // Two devices may have made one at the same moment: all take the older one.
+        let found = try await container("/playlists", [("playlistType", "audio")], keep: false).records("Metadata").filter { $0.string("title") == Self.notesTitle }.min { (Int($0.string("ratingKey") ?? "") ?? .max) < (Int($1.string("ratingKey") ?? "") ?? .max) }
+        Self.known[place] = found?.string("ratingKey")
+        return found
+    }
+    func notes() async throws -> String? { try await notesList()?.string("summary") }
+    func keepNotes(_ text: String, library: String) async throws {
+        var id = try await notesList()?.string("ratingKey")
+        if id == nil {
+            // A playlist needs something in it to begin with: whichever song comes first.
+            guard let one = try await container("/library/sections/\(library)/all", [("type", "10"), ("X-Plex-Container-Start", "0"), ("X-Plex-Container-Size", "1")], keep: false).records("Metadata").first?.string("ratingKey") else { throw PlexError.badResponse }
+            try await send("POST", "/playlists", [("type", "audio"), ("title", Self.notesTitle), ("smart", "0"), ("uri", uri([one]))])
+            id = try await notesList()?.string("ratingKey")
+        }
+        guard let id else { throw PlexError.badResponse }
+        try await send("PUT", "/playlists/\(id)", [("summary", text)])
+        // A server that cut it short would hand every device half of it.
+        guard try await notesList()?.string("summary") == text else { throw PlexError.badResponse }
     }
 
     // Browsing
@@ -349,7 +390,8 @@ struct PlexClient: MusicClient {
     }
 
     func playlists(_ library: String) async throws -> [Item] {
-        try await items("/playlists", [("playlistType", "audio"), ("sectionID", library)])
+        // With what's written about them, which other lists leave out.
+        try await container("/playlists", [("playlistType", "audio"), ("sectionID", library)] + Self.leanLists).records("Metadata").compactMap(\.item).filter { $0.title != Self.notesTitle }
     }
     func tracks(ofPlaylist id: String) async throws -> [Item] { try await items("/playlists/\(id)/items").filter { $0.kind == .track } }
 
@@ -360,7 +402,7 @@ struct PlexClient: MusicClient {
     }
 
     func collections(_ library: String) async throws -> [Item] {
-        try await items("/library/sections/\(library)/collections").filter { $0.subtype == "artist" || $0.subtype == "album" }
+        try await container("/library/sections/\(library)/collections", Self.leanLists).records("Metadata").compactMap(\.item).filter { $0.subtype == "artist" || $0.subtype == "album" }
     }
     func collectionItems(_ id: String) async throws -> [Item] { try await items("/library/collections/\(id)/children") }
 
@@ -387,6 +429,18 @@ struct PlexClient: MusicClient {
             // Counted before anything unreadable is left out, or one odd song would end the list there.
             let found = page.records("Metadata")
             all += found.compactMap(\.item); read += found.count
+            guard found.count >= 2000, read < (page.int("totalSize") ?? 0) else { return all }
+        }
+    }
+
+    func paths(_ library: String, playlist: String?) async throws -> [String: String] {
+        var all: [String: String] = [:], read = 0
+        while true {
+            let page = try await container(playlist.map { "/playlists/\($0)/items" } ?? "/library/sections/\(library)/all", [("type", "10"), ("excludeElements", "Collection,Director,Image,UltraBlurColors,Genre,Mood,Style,Guid"), ("excludeFields", "art,guid,summary,studio,updatedAt,thumb,parentThumb,grandparentThumb,grandparentArt"),
+                                                                                                     ("X-Plex-Container-Start", String(read)), ("X-Plex-Container-Size", "2000")], keep: false)
+            let found = page.records("Metadata")
+            for song in found { if let id = song.string("ratingKey"), let path = song.records("Media").first?.records("Part").first?.string("file") { all[id] = path } }
+            read += found.count
             guard found.count >= 2000, read < (page.int("totalSize") ?? 0) else { return all }
         }
     }
@@ -437,6 +491,11 @@ struct PlexClient: MusicClient {
         if list.kind == .collection { try await send("PUT", "/library/metadata/\(list.ratingKey)", [("title.value", title), ("title.locked", "1")]) }
         else { try await send("PUT", "/playlists/\(list.ratingKey)", [("title", title)]) }
     }
+    func describe(_ list: Item, as text: String) async throws {
+        if list.kind == .collection { try await send("PUT", "/library/metadata/\(list.ratingKey)", [("summary.value", text), ("summary.locked", text.isEmpty ? "0" : "1")]) }
+        else { try await send("PUT", "/playlists/\(list.ratingKey)", [("summary", text)]) }
+    }
+    func removePicture(of list: Item) async throws { try await send("DELETE", "/library/metadata/\(list.ratingKey)/thumb") }
     func setPicture(_ jpeg: Data, of list: Item) async throws {
         try await HTTP.data("POST", HTTP.url(baseURL + "/library/metadata/\(list.ratingKey)/posters"), headers: headers, body: jpeg, type: "image/jpeg")
     }
@@ -450,6 +509,49 @@ struct PlexClient: MusicClient {
     func move(_ track: Item, after: Item?, to index: Int, inPlaylist id: String) async throws {
         guard let entry = track.playlistItemID else { return }
         try await send("PUT", "/playlists/\(id)/items/\(entry)/move", after?.playlistItemID.map { [("after", String($0))] } ?? [])
+    }
+
+    #if !os(watchOS)
+    // Playlists that fill themselves
+
+    func canFill(_ library: String) -> Bool { true }
+
+    private func genres(_ library: String) async throws -> [String: String] { Dictionary(try await tags(.albumGenres, library: library).map { ($0.title, $0.id) }, uniquingKeysWith: { a, _ in a }) }
+
+    /// The songs that fit, as an address inside the server.
+    private func uri(_ rules: SmartRules, library: String) async throws -> String {
+        let asksGenre = !rules.filter["genre"].isEmpty || rules.filter.rules.contains { $0.field == "genre" }
+        guard let query = PlexRules.write(rules, genres: asksGenre ? try await genres(library) : [:]) else { throw SmartRules.NotHere() }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let text = query.map { "\($0.0)=\($0.1.addingPercentEncoding(withAllowedCharacters: allowed) ?? $0.1)" }.joined(separator: "&")
+        return "server://\(serverID)/com.plexapp.plugins.library/library/sections/\(library)/all?type=10&\(text)"
+    }
+    func createSmart(_ title: String, _ rules: SmartRules, library: String) async throws -> String? {
+        let data = try await HTTP.data("POST", HTTP.url(baseURL + "/playlists", [("type", "audio"), ("title", title), ("smart", "1"), ("uri", try await uri(rules, library: library))]), headers: headers)
+        return (try? JSONDecoder().decode(PlexRecord.self, from: data))?.record("MediaContainer")?.records("Metadata").first?.string("ratingKey")
+    }
+    /// The library and the question in a smart playlist's address, which arrives as `library://…/directory/…` from some servers, escaped once more.
+    private func content(of list: Item) async throws -> (library: String, query: String)? {
+        guard var text = try await AnswerCache.$fresh.withValue(true, operation: { try await container("/playlists/\(list.ratingKey)", keep: false) }).records("Metadata").first?.string("content") else { return nil }
+        if !text.contains("/library/sections/") || !text.contains("?") { text = text.removingPercentEncoding ?? text }
+        guard let start = text.range(of: "/library/sections/"), let cut = text[start.upperBound...].firstIndex(of: "?") else { return nil }
+        return (String(text[start.upperBound..<cut].prefix { $0 != "/" }), String(text[text.index(after: cut)...]))
+    }
+    func rules(of list: Item) async throws -> SmartRules? {
+        guard let (library, query) = try await content(of: list) else { return nil }
+        return PlexRules.read(query, genres: query.contains("genre") ? try await genres(library) : [:])
+    }
+    func setRules(_ rules: SmartRules, of list: Item) async throws {
+        guard let library = try await content(of: list)?.library else { throw PlexError.badResponse }
+        try await send("PUT", "/playlists/\(list.ratingKey)/items", [("uri", try await uri(rules, library: library))])
+    }
+    #endif
+
+    func canSort(collection id: String) -> Bool { true }
+    func move(_ item: Item, after: Item?, inCollection id: String) async throws {
+        // Until it's told to keep one of its own, the server sorts a collection by date.
+        try await send("PUT", "/library/metadata/\(id)/prefs", [("collectionSort", "2")])
+        try await send("PUT", "/library/collections/\(id)/items/\(item.ratingKey)/move", after.map { [("after", $0.ratingKey)] } ?? [])
     }
 
     func createCollection(_ title: String, with item: Item, library: String) async throws {

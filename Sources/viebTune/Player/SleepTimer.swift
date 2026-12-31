@@ -83,6 +83,7 @@ final class SleepTimer {
     }
 }
 
+#if !os(watchOS)
 struct SleepMenu: View {
     var body: some View { Menu(SleepTimer.shared.told ?? say("Sleep Timer"), systemImage: "moon.zzz") { Choices() } }
 
@@ -136,3 +137,4 @@ private struct SleepNote: View {
         .allowsHitTesting(false)
     }
 }
+#endif

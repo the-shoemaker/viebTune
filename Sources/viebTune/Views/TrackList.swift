@@ -126,7 +126,7 @@ struct TrackRow: View {
         .simultaneousGesture(TapGesture().onEnded { if let pick { SongSelection.shared.click(pick.id, in: pick.list, of: pick.all(), playlist: pick.playlist) } })
         #endif
         .itemMenu { menu(full: true) }
-        .modifier(DragSong(key: track.ratingKey, on: touched))
+        .modifier(Draggable(list: pick?.list, id: pick?.id ?? track.id, key: track.ratingKey, isTouched: touched))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isChoosing ? (isPicked ? [.isButton, .isSelected] : .isButton) : isCurrent ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default) { if isChoosing { pick?.toggle() } else { play() } }
@@ -206,12 +206,5 @@ struct TrackList: View {
                 #endif
                 .transition(.opacity)
             }
-    }
-}
-
-struct DragSong: ViewModifier {
-    let key: String, on: Bool
-    func body(content: Content) -> some View {
-        if on { content.draggable("plex:\(key)") } else { content }
     }
 }

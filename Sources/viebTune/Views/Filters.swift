@@ -85,7 +85,7 @@ import SwiftUI
     /// An album on two servers has an id made of both.
     nonisolated private static func ids(_ id: String) -> [String] { id.split(separator: "+").map(String.init) }
 
-    private static func starsNow() -> @Sendable (Item) -> Double {
+    static func starsNow() -> @Sendable (Item) -> Double {
         let store = LibraryStore.shared, given = store.ratings, songs = store.songRatings
         return { given[$0.ratingKey] ?? ($0.kind == .track ? songs[$0.ratingKey] : nil) ?? $0.stars }
     }
@@ -122,6 +122,13 @@ import SwiftUI
 }
 
 extension PartFilter {
+    /// What a search looks for, as rules: in the title, the artist or the album.
+    static func search(_ text: String) -> PartFilter {
+        var new = PartFilter()
+        new.anyRule = true
+        new.rules = ["title", "artist", "album"].map { PartFilterRule($0, .contains, text: text.trimmingCharacters(in: .whitespaces)) }
+        return new
+    }
     @MainActor func isOn(_ kind: Item.Kind) -> Bool { MusicFilter.kit(kind).isOn(self) }
     @MainActor func among(_ items: [Item], _ kind: Item.Kind) -> [Item] { MusicFilter.kit(kind).apply(self, items) }
     /// Changes when something the filter asks for, but the items don't know, has changed.
@@ -129,6 +136,44 @@ extension PartFilter {
         guard self != PartFilter() else { return 0 }
         return SongIndex.shared.revision &* 100_003 &+ (self["downloaded"].isEmpty ? 0 : Downloads.shared.songs.values.count { $0.size != nil })
     }
+}
+
+extension MusicFilter {
+    /// What a smart playlist can be told. `onServer`: one a Plex server already fills, which doesn't know all of it.
+    static func smartKit(onServer: Bool) -> PartFilterKit<Item> {
+        var kit = kit(.track)
+        kit.fields.removeAll { $0.id == "server" || (onServer && $0.id == "bitrate") }
+        if onServer { kit.groups.removeAll { $0.id == "downloaded" } }
+        kit.hint = say("For example: Artist contains Queen, or Date Added in the last month.")
+        return kit
+    }
+
+    /// What a filter for albums or artists means for their songs. Nil if a smart playlist can't be told: how often an album was played says nothing about each of its songs.
+    static func songRules(_ filter: PartFilter, from kind: Item.Kind) -> SmartRules? {
+        var new = PartFilter()
+        new.anyRule = filter.anyRule
+        for (group, values) in filter.picks where !values.isEmpty {
+            guard kind == .track || ["genre", "decade", "quality", "downloaded"].contains(group) else { return nil }
+            new[group] = values
+        }
+        for rule in filter.rules where rule.isReady {
+            if rule.field == "server" { return nil }
+            if kind == .track { new.rules.append(rule) }
+            else if rule.field == "title" { new.rules.append(PartFilterRule(kind == .artist ? "artist" : "album", rule.test, text: rule.text)) }
+            else if ["artist", "genre", "year", "format"].contains(rule.field) { new.rules.append(rule) } else { return nil }
+        }
+        return smartKit(onServer: false).isOn(new) ? SmartRules(filter: new) : nil
+    }
+    /// The songs of these albums or artists, in the same order.
+    static func songs(of items: [Item], _ kind: Item.Kind) -> [Item] {
+        guard kind != .track else { return items }
+        let all = Dictionary(grouping: SongIndex.shared.songs ?? []) { (kind == .artist ? $0.grandparentRatingKey : $0.parentRatingKey) ?? "" }
+        // One that's on two servers comes from the first that has it.
+        return items.flatMap { item in (kind == .artist ? ids(item.ratingKey).compactMap { all[$0] }.first : ids(item.ratingKey).lazy.compactMap { all[$0] }.first)?.sorted(by: Item.albumOrder) ?? [] }
+    }
+    static func genresNow(_ songs: [Item]) -> @Sendable (Item) -> [String] { genres(songs) }
+    /// A name for a playlist made out of it.
+    static func name(_ filter: PartFilter, _ kit: PartFilterKit<Item>) -> String { String(kit.chips(filter).prefix(3).map(\.title).joined(separator: ", ").prefix(60)) }
 }
 
 /// Beside the sorting, as round as the switch between grid and list.
@@ -147,5 +192,18 @@ struct MusicFilterButton: View {
 struct MusicFilterChips: View {
     @Binding var filter: PartFilter
     let kind: Item.Kind
-    var body: some View { PartFilterChips(filter: $filter, kit: MusicFilter.kit(kind)) }
+    /// What it has left over, in the order you see. With it, a playlist can be made out of that.
+    var shown: [Item]?
+    /// Lists that are a whole library, or a part of it that can be put in words: a smart playlist can have the same rules.
+    var smart: PartFilter?
+    var isRatedPage = false
+    var body: some View {
+        let kit = MusicFilter.kit(kind, isRatedPage: isRatedPage)
+        if kit.isOn(filter) {
+            HStack(alignment: .top, spacing: 10) {
+                PartFilterChips(filter: $filter, kit: kit).frame(maxWidth: .infinity, alignment: .leading)
+                if let shown, !shown.isEmpty { SaveAsPlaylistMenu(name: MusicFilter.name(filter, kit), rules: smart.flatMap { MusicFilter.songRules($0, from: kind) }) { MusicFilter.songs(of: shown, kind) } }
+            }
+        }
+    }
 }

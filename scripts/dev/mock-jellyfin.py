@@ -56,15 +56,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     Genres=[a["Genre"][0]["tag"]], ImageTags=dict(Primary=a["thumb"].split("/")[2]), UserData=self.user(k, a), DateCreated=stamp(a["addedAt"]))
     def track(self, t, entry=None):
         k, by, m = "j" + t["ratingKey"], dict(Id="j" + t["grandparentRatingKey"], Name=t["grandparentTitle"]), t["Media"][0]
-        return dict(Id=k, Name=t["title"], Type="Audio", IsFolder=False, Album=t["parentTitle"], AlbumId="j" + t["parentRatingKey"], AlbumPrimaryImageTag=t["thumb"].split("/")[2], AlbumArtists=[by], ArtistItems=[by], AlbumArtist=by["Name"],
+        return dict(Id=k, Name=t["title"], Type="Audio", IsFolder=False, Path=f"/music/{t['grandparentTitle']}/{t['parentTitle']}/{t['index']:02d} {t['title']}.{m['container']}", Album=t["parentTitle"], AlbumId="j" + t["parentRatingKey"], AlbumPrimaryImageTag=t["thumb"].split("/")[2], AlbumArtists=[by], ArtistItems=[by], AlbumArtist=by["Name"],
                     IndexNumber=t["index"], ParentIndexNumber=1, RunTimeTicks=t["duration"] * 10000, ProductionYear=t["parentYear"], UserData=self.user(k, t), DateCreated=stamp(1700000000 + int(t["ratingKey"])),
                     MediaSources=[dict(Id=k, Size=m["Part"][0]["size"], Container=m["container"], Bitrate=m["bitrate"] * 1000, MediaStreams=[dict(Type="Audio", Codec=m["audioCodec"])])], **({"PlaylistItemId": entry} if entry else {}))
     def playlist(self, k):
         l = STATE.playlists[k]
-        return dict(Id=k, Name=l["title"], Type="Playlist", MediaType="Audio", IsFolder=True, ChildCount=len(l["items"]), ImageTags=dict(Primary=l.get("picture", "30")) if l["items"] else {}, UserData=dict(IsFavorite=k in STATE.favorites), DateCreated=stamp(1700000000))
+        return dict(Id=k, Name=l["title"], Type="Playlist", MediaType="Audio", IsFolder=True, ChildCount=len(l["items"]), ImageTags=dict(Primary=l.get("picture", "30")) if l["items"] or "picture" in l else {}, UserData=dict(IsFavorite=k in STATE.favorites), DateCreated=stamp(1700000000), Overview=l.get("text", ""), ProviderIds={})
     def collection(self, k):
         c = STATE.collections[k]
-        return dict(Id=k, Name=c["title"], Type="BoxSet", IsFolder=True, ChildCount=len(c["items"]), ImageTags={}, UserData=dict(IsFavorite=False), Overview="", ProviderIds={})
+        return dict(Id=k, Name=c["title"], Type="BoxSet", IsFolder=True, ChildCount=len(c["items"]), ImageTags=dict(Primary=c["picture"]) if "picture" in c else {}, UserData=dict(IsFavorite=False), Overview=c.get("text", ""), ProviderIds={})
     def one(self, k):
         if k in STATE.playlists: return self.playlist(k)
         if k in STATE.collections: return self.collection(k)
@@ -90,6 +90,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p == "/System/Info/Public": return self.json(dict(ServerName="Garage", Id="jellydemo", Version="10.10.0", ProductName="Jellyfin Server"))
         if p == "/Users/AuthenticateByName": return self.json(dict(AccessToken="demo", ServerId="jellydemo", User=dict(Id="u1", Name=body.get("Username")))) if body.get("Pw") == "demo" else no(401)
         if "/Images/" not in p and "demo" not in (self.headers.get("Authorization") or "") + (self.headers.get("X-Emby-Token") or ""): return no(401)
+        if p == "/DisplayPreferences/viebtune":
+            if verb == "POST": STATE.notes = body["CustomPrefs"]; self.note("kept settings", len(STATE.notes["settings"])); return ok()
+            return self.json(dict(Id="x", Client=q.get("client"), CustomPrefs=getattr(STATE, "notes", {})))
         if p == "/UserViews": return self.json(dict(Items=[dict(Id="m1", Name="Music", CollectionType="music"), dict(Id="m2", Name="Films", CollectionType="movies")]))
         if p in ("/Artists/AlbumArtists", "/Artists"):
             return self.list([self.artist(a) for a in ARTISTS if q.get("Genres") in (None, a["Genre"][0]["tag"])], q)
@@ -105,9 +108,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if "Audio" in kinds: return self.list([self.track(t) for t in TRACKS if by in (None, "j" + t["grandparentRatingKey"]) and parent in (None, "m1", "j" + t["parentRatingKey"])], q)
             if parent == "m1": return self.list([self.artist(a) for a in ARTISTS], q)
             return self.list([self.album(a) for a in ALBUMS if "j" + a["parentRatingKey"] == parent] or [self.track(t) for t in TRACKS if "j" + t["parentRatingKey"] == parent], q)
-        if (m := re.fullmatch(r"/Items/(\w+)/Images/Primary", p)) and verb == "POST":
-            if m[1] not in STATE.playlists or not base64.b64decode(raw).startswith(b"\xff\xd8"): return no(400)
-            STATE.playlists[m[1]]["picture"] = "33"; self.note("picture for", STATE.playlists[m[1]]["title"], self.headers.get("Content-Type"))
+        if (m := re.fullmatch(r"/Items/(\w+)/Images/Primary", p)) and verb != "GET":
+            l = STATE.playlists.get(m[1]) or STATE.collections.get(m[1])
+            if not l: return no()
+            if verb == "DELETE": l.pop("picture", None); self.note("no picture for", l["title"]); return ok()
+            if not base64.b64decode(raw).startswith(b"\xff\xd8"): return no(400)
+            l["picture"] = "33"; self.note("picture for", l["title"], self.headers.get("Content-Type"))
             return ok()
         if m := re.fullmatch(r"/Items/(\w+)/Images/Primary", p): return self.reply(plex.make_cover(int(q.get("tag", "1")), min(int(q.get("fillWidth", 400)), 600)), "image/png")
         if m := re.fullmatch(r"/Items/(\w+)/InstantMix", p): return self.list([self.track(t) for t in TRACKS[20:40]], q)
@@ -120,7 +126,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if gone: self.note("deleted", gone["title"])
                 return ok() if gone else no()
             # The whole entry has to come back, or it would lose the rest.
-            if m[1] in STATE.collections and "Overview" in body and "ProviderIds" in body: self.note("renamed collection to", body["Name"]); STATE.collections[m[1]]["title"] = body["Name"]; return ok()
+            l = STATE.playlists.get(m[1]) or STATE.collections.get(m[1])
+            if l and "Overview" in body and "ProviderIds" in body:
+                if l["title"] != body["Name"]: self.note("renamed collection to", body["Name"])
+                if l.get("text", "") != body["Overview"]: self.note("described", body["Name"], "as", body["Overview"])
+                l["title"], l["text"] = body["Name"], body["Overview"]
+                return ok()
             return no(400)
         if p == "/Playlists" and verb == "POST":
             k = STATE.number(); STATE.playlists[k] = dict(title=body["Name"], items=[(STATE.number(), i) for i in body["Ids"]])

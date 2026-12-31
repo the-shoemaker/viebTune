@@ -20,16 +20,22 @@ struct PageView: View {
         case .rated: RatedPage()
         case .artists: GridPage(title: say("Artists"), items: store.artists, kind: .artist, memory: "Artists")
         case .albums: GridPage(title: say("Albums"), items: store.albums, kind: .album, memory: "Albums")
-        case .playlists: GridPage(title: say("Playlists"), items: store.playlists, kind: .playlist, emptyText: say("No Playlists Yet"), emptyHint: say("Put songs together the way you like to hear them."), memory: "Playlists")
+        case .playlists: GridPage(title: say("Playlists"), items: store.playlists, kind: .playlist, emptyText: say("No Playlists Yet"), emptyHint: say("Put songs together the way you like to hear them."), memory: "Playlists", folders: true)
+        case .playlistFolder(let id):
+            if let folder = PlaylistFolders.shared.folder(id) {
+                GridPage(title: folder.name, items: store.playlists.map { _ in PlaylistFolders.shared.lists(in: folder) }, kind: .playlist, emptyText: say("Nothing in This Folder Yet"), emptyHint: say("Make a playlist here, or choose Move to Folder in the menu of one you have."), memory: "folder." + id, folder: folder).id(id)
+            }
         case .artistCollections, .albumCollections:
             let type = route == .artistCollections ? "artist" : "album"
             GridPage(title: type == "artist" ? say("Artist Collections") : say("Album Collections"), items: store.collections?.filter { $0.subtype == type }, kind: .collection,
                      emptyText: say("No Collections Yet"), emptyHint: type == "artist" ? say("Put artists together with Add to Collection in their menu.") : say("Put albums together with Add to Collection in their menu."),
                      memory: type == "artist" ? "Artist Collections" : "Album Collections")
         case .collection(let item):
+            // As it is now: its name and picture may have changed since the page was opened.
+            let item = store.collections?.first { $0.ratingKey == item.ratingKey } ?? item
             Findable(prompt: say("Find in Collection")) { Loading(id: [item.ratingKey, "\(store.playlistRevision)"], early: []) { try await client.collectionItems(item.ratingKey) } content: { items in
                 CollectionPage(item: item, items: items)
-            } }.background(alignment: .top) { CoverWash(path: item.thumb) }
+            } }.background(alignment: .top) { CoverWash(path: item.thumb) }.id(item.ratingKey)
         case .tags(let kind):
             TagsBrowser(kind: kind, client: client, library: library).id(kind)
         case .tag(let kind, let tag):
@@ -52,31 +58,45 @@ struct PageView: View {
 struct CollectionPage: View {
     let item: Item
     let items: [Item]
-    @AppStorage("sort.collection") private var order = Sorting(.title)
+    @AppStorage private var order: Sorting
     @State private var filter = PartFilter()
+    @State private var arranging = Arranging()
     @Environment(\.found) private var find
     @Environment(\.horizontalSizeClass) private var sizeClass
+    private var store: LibraryStore { .shared }
+
+    init(item: Item, items: [Item]) {
+        self.item = item; self.items = items
+        _order = AppStorage(wrappedValue: ListOrder.start(.collection), ListOrder.key(.collection, item.ratingKey))
+    }
 
     var body: some View {
-        let kind: Item.Kind = item.subtype == "artist" ? .artist : .album
-        let kept = filter.among(items, kind), found = kept.found(by: find)
+        let kind: Item.Kind = item.subtype == "artist" ? .artist : .album, items = arranging.mine ?? items
+        let kept = filter.among(items, kind), found = kept.found(by: find), sorted = order.sort(found)
+        // Things are only put somewhere else where you see all of them in that order.
+        let canMove = order.order == .own && found.count == items.count && !item.smart && store.canEdit && store.client?.canSort(collection: item.ratingKey) == true
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 if find.isEmpty || sizeClass != .compact { Header(item: item, title: item.title, subtitle: nil, detail: { var all = item; if !items.isEmpty { all.count = items.count }; return all.holds ?? "" }()) }
+                if find.isEmpty, let text = item.summary { Teaser(title: item.title, text: text, picture: item.thumb).modifier(AfterCover()) }
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text(kind == .artist ? "Artists" : "Albums").font(.scaled(size: 19, weight: .bold))
-                        Spacer()
-                        ArrangeControls(order: $order, options: SortOrder.options(for: kind), filter: items.count > 1 ? ($filter, items, kind) : nil)
+                        Text(kind == .artist ? "Artists" : "Albums").font(.scaled(size: 19, weight: .bold)).lineLimit(1).fixedSize()
+                        Spacer(minLength: 8)
+                        // On a phone there's no room for it. It's in the menu too.
+                        if store.canEdit, sizeClass != .compact { Button("Edit", systemImage: "pencil") { Navigator.shared.playlistSheet = .edit(item) }.buttonStyle(QuietButton(round: true, small: true)).labelStyle(.iconOnly).help("Change the name, the order and what’s in it") }
+                        ArrangeControls(order: $order, options: [.own] + SortOrder.options(for: kind), filter: items.count > 1 ? ($filter, items, kind) : nil)
                     }
-                    MusicFilterChips(filter: $filter, kind: kind)
+                    MusicFilterChips(filter: $filter, kind: kind, shown: sorted)
                     if kept.isEmpty, !items.isEmpty { PartFilterEmpty(filter: $filter) } else if found.isEmpty, !find.isEmpty { NothingFound(text: find) }
-                    Covers(items: order.sort(found), collection: item).environment(\.sortedBy, order.order)
+                    Covers(items: sorted, collection: item).environment(\.sortedBy, order.order)
+                        .environment(\.inPlace, canMove ? InPlace { arranging.move(item, items, $0, $1, $2) } : nil)
                 }
                 .modifier(AfterCover())
             }
             .pagePadding()
         }
+        .onChange(of: self.items) { arranging.arrived() }
     }
 }
 
@@ -267,13 +287,19 @@ struct PlaylistPage: View {
     let client: any MusicClient
     private var store: LibraryStore { .shared }
     @State private var find = ""
-    @AppStorage("sort.playlist") private var order = Sorting(.own)
+    @AppStorage private var order: Sorting
     @State private var filter = PartFilter()
+    @State private var arranging = Arranging()
     @Environment(\.horizontalSizeClass) private var sizeClass
 
+    init(id: String, client: any MusicClient) {
+        self.id = id; self.client = client
+        _order = AppStorage(wrappedValue: ListOrder.start(.playlist), ListOrder.key(.playlist, id))
+    }
+
     var body: some View {
-        Loading(id: [id, "\(store.playlistRevision)"], early: store.playlists?.contains { $0.ratingKey == id } == true ? [] : nil) { try await client.tracks(ofPlaylist: id) } content: { original in
-            let tracks = order.sort(original), kept = filter.among(tracks, .track)
+        Loading(id: [id, "\(store.playlistRevision)"], early: store.playlists?.contains { $0.ratingKey == id } == true ? [] : nil) { try await client.tracks(ofPlaylist: id) } content: { loaded in
+            let original = arranging.mine ?? loaded, tracks = order.sort(original), kept = filter.among(tracks, .track)
             let playlist = store.playlists?.first { $0.ratingKey == id }
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
@@ -284,7 +310,9 @@ struct PlaylistPage: View {
                             Player.shared.play(kept.isEmpty ? tracks : kept, shuffled: shuffled, context: id, title: playlist?.title)
                         }).transition(.opacity)
                     }
+                    if find.isEmpty, let text = playlist?.summary { Teaser(title: playlist?.title ?? "", text: text, picture: playlist?.thumb).modifier(AfterCover()) }
                     let found = kept.found(by: find)
+                    let canMove = order.order == .own && found.count == original.count && playlist?.smart == false && store.canEdit
                     if found.isEmpty, !kept.isEmpty, !find.isEmpty { NothingFound(text: find) }
                     if tracks.isEmpty, (playlist?.count ?? 0) == 0 { EmptyPlaylist(playlist: playlist) }
                     VStack(alignment: .leading, spacing: 8) {
@@ -295,16 +323,20 @@ struct PlaylistPage: View {
                                 tools(playlist, tracks, words: false)
                             }
                         }
-                        MusicFilterChips(filter: $filter, kind: .track).padding(.vertical, 4)
+                        MusicFilterChips(filter: $filter, kind: .track, shown: found).padding(.vertical, 4)
                         if kept.isEmpty, !tracks.isEmpty { PartFilterEmpty(filter: $filter) }
                         TrackList(tracks: found, all: kept, style: .mixed, context: id, playlist: playlist).environment(\.sortedBy, order.order)
+                            .environment(\.inPlace, canMove ? InPlace { ids, target, after in if let playlist { arranging.move(playlist, original, ids, target, after) } } : nil)
                     }
                     .modifier(AfterCover())
+                    if let playlist, find.isEmpty { PlaylistSuggestions(playlist: playlist, tracks: original) }
                 }
                 .pagePadding()
                 .animation(.smooth(duration: 0.35), value: find.isEmpty)
             }
+            .onChange(of: loaded) { arranging.arrived() }
         }
+        .task { SmartLists.shared.refresh(id) }
         .background(alignment: .top) { CoverWash(path: store.playlists?.first { $0.ratingKey == id }?.thumb) }
         .modifier(FindInPage(text: $find, prompt: say("Find in Playlist")))
     }
@@ -318,6 +350,9 @@ struct PlaylistPage: View {
                 }
                 .buttonStyle(QuietButton(round: !words, small: true))
                 .labelStyle(OneOf(words: words))
+            } else if let playlist, store.canEdit {
+                Button("Edit Rules", systemImage: "slider.horizontal.3") { Navigator.shared.playlistSheet = .smart(playlist) }.help("Change which songs are in it")
+                    .buttonStyle(QuietButton(round: !words, small: true)).labelStyle(OneOf(words: words))
             }
             Spacer(minLength: 0)
             // Also with a single song: a button that comes and goes with the songs is one you go looking for.
@@ -908,7 +943,11 @@ struct SearchPage: View {
                     if index == lidarrAt { RequestShelf(text: text) }
                     if group.items[0].kind == .track {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text(group.title).font(.scaled(size: 19, weight: .bold))
+                            HStack {
+                                Text(group.title).font(.scaled(size: 19, weight: .bold))
+                                Spacer(minLength: 8)
+                                SaveAsPlaylistMenu(name: text.localizedCapitalized, rules: SmartRules(filter: PartFilter.search(text))) { group.items }
+                            }
                             TrackList(tracks: group.items, style: .mixed, title: say("Search"))
                         }
                         .padding(.horizontal, pageMargin)

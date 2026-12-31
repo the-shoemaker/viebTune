@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Short messages at the bottom that go away by themselves.
 struct Notice: View {
+    /// How far it stays from the bottom of the window.
+    var lift: CGFloat = 104
     @Bindable private var store = LibraryStore.shared
 
     var body: some View {
@@ -21,7 +23,7 @@ struct Notice: View {
                     #if os(iOS)
                     .padding(.horizontal, 20)
                     #else
-                    .padding(.bottom, 104)
+                    .padding(.bottom, lift)
                     #endif
                     .task(id: text) {
                         AccessibilityNotification.Announcement(text).post()
@@ -112,11 +114,19 @@ struct Prompts: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
-            .onChange(of: nav.prompt?.id) { if case .rename(let p) = nav.prompt { name = p.title } else if nav.prompt != nil { name = "" } }
+        folders(content)
+            .onChange(of: nav.prompt?.id) {
+                switch nav.prompt {
+                case .rename(let p): name = p.title
+                case .renameFolder(let f): name = f.name
+                case .newPlaylist(_, _, let wanted, _): name = wanted
+                case nil: break
+                default: name = ""
+                }
+            }
             .alert("New Playlist", isPresented: shown { if case .newPlaylist = $0 { true } else { false } }, presenting: nav.prompt) { prompt in
                 TextField("Name", text: $name)
-                Button("Create") { if case .newPlaylist(let tracks, let home) = prompt { store.createPlaylist(name, tracks: tracks, on: home) } }.disabled(isBlank)
+                Button("Create") { if case .newPlaylist(let tracks, let home, _, let folder) = prompt { store.createPlaylist(name, tracks: tracks, on: home, in: folder) } }.disabled(isBlank)
                 Button("Cancel", role: .cancel) {}
             }
             .alert("New Collection", isPresented: shown { if case .newCollection = $0 { true } else { false } }, presenting: nav.prompt) { prompt in
@@ -144,6 +154,28 @@ struct Prompts: ViewModifier {
             .modifier(PlaylistSheets(active: active))
             .modifier(SongInfoSheet(active: active))
             .sheet(isPresented: Binding(get: { active && nav.addsJellyfin }, set: { if !$0, active { nav.addsJellyfin = false } })) { JellyfinSignIn() }
+    }
+
+    /// On their own, as the compiler gives up on all of them together.
+    private func folders(_ content: Content) -> some View {
+        content
+            .alert("New Folder", isPresented: shown { if case .newFolder = $0 { true } else { false } }, presenting: nav.prompt) { prompt in
+                TextField("Name", text: $name)
+                Button("Create") {
+                    guard case .newFolder(let list) = prompt, let name = LibraryStore.name(name) else { return }
+                    let id = PlaylistFolders.shared.make(name, with: list?.ratingKey)
+                    if list == nil { nav.open(.playlistFolder(id: id)) }
+                }.disabled(isBlank)
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                if SettingsSync.shared.isOn { Text("It’s the same on all your devices.") }
+                else { Text("Folders are kept on this \(Platform.device). To have them on all your devices, turn on the sync under Settings › Servers.") }
+            }
+            .alert("Rename Folder", isPresented: shown { if case .renameFolder = $0 { true } else { false } }, presenting: nav.prompt) { prompt in
+                TextField("Name", text: $name)
+                Button("Rename") { if case .renameFolder(let f) = prompt, let name = LibraryStore.name(name) { PlaylistFolders.shared.rename(f.id, to: name) } }.disabled(isBlank)
+                Button("Cancel", role: .cancel) {}
+            }
     }
 }
 

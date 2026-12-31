@@ -32,6 +32,11 @@ final class SettingsTests: AppTest {
     private let deutsch = ["Allgemein", "Server", "Anfragen", "Wiedergabe", "Equalizer", "Qualität", "Downloads", "Erscheinungsbild", "Seiten", "Songtexte", "Karaoke", "Über"]
 
     func testPages() { settings("Settings", ["-look", "light"]); pages(english, about: ["Privacy", "Acknowledgements", "All Release Notes"]) }
+    /// What's the same on all devices.
+    func testSync() {
+        settings("Settings", ["-look", "dark", "-syncsSettings", "YES"]); reach("Servers"); row("Servers").tap(); pause(1.2)
+        for part in 1...3 { picture("servers \(part)"); drag(from: (0.5, 0.8), to: (0.5, 0.25)); pause(0.8) }
+    }
     func testGerman() { settings("Einstellungen", Self.german + ["-look", "dark"]); pages(deutsch, about: ["Datenschutz", "Mitwirkende", "Alle Versionen"], more: true) }
     func testLargeText() { settings("Einstellungen", Self.german + Self.large + ["-look", "light"]); pages(deutsch, about: [], more: true) }
 

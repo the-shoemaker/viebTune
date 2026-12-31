@@ -120,6 +120,17 @@ struct JellyfinClient: MusicClient {
         try await HTTP.data(method, HTTP.url(baseURL + path, query), headers: headers, body: body.map { try JSONSerialization.data(withJSONObject: $0) })
     }
 
+    // Settings of this app, in the place Jellyfin has for that
+
+    private static let notesPath = "/DisplayPreferences/viebtune"
+    func notes() async throws -> String? {
+        let data = try await HTTP.data("GET", HTTP.url(baseURL + Self.notesPath, [("userId", userID), ("client", "viebTune")]), headers: headers)
+        return try JSONDecoder().decode(PlexRecord.self, from: data).record("CustomPrefs")?.string("settings")
+    }
+    func keepNotes(_ text: String, library: String) async throws {
+        try await send("POST", Self.notesPath, [("userId", userID), ("client", "viebTune")], body: ["Id": "viebtune", "Client": "viebTune", "CustomPrefs": ["settings": text]])
+    }
+
     // Browsing
 
     func libraries() async throws -> [MusicLibrary] {
@@ -205,10 +216,21 @@ struct JellyfinClient: MusicClient {
         return try await artists + albums + playlists + songs
     }
 
+    func paths(_ library: String, playlist: String?) async throws -> [String: String] {
+        var all: [String: String] = [:], read = 0
+        while true {
+            let page = [("Fields", "Path"), ("StartIndex", String(read)), ("Limit", "2000")]
+            let (from, what) = playlist.map { ("/Playlists/\($0)/Items", page) } ?? ("/Items", [("IncludeItemTypes", "Audio"), ("Recursive", "true"), ("ParentId", library), ("SortBy", "SortName")] + page)
+            let found = try await get(from, what).records("Items")
+            for song in found { if let id = song.string("Id"), let path = song.string("Path") { all[id] = path } }
+            read += found.count
+            guard found.count >= 2000 else { return all }
+        }
+    }
     func songs(_ library: String) async throws -> [Item] {
         var all: [Item] = [], read = 0
         while true {
-            let found = try await get("/Items", [("IncludeItemTypes", "Audio"), ("Recursive", "true"), ("ParentId", library), ("SortBy", "SortName"), ("Fields", "MediaSources,Genres"), ("StartIndex", String(read)), ("Limit", "2000")]).records("Items")
+            let found = try await get("/Items", [("IncludeItemTypes", "Audio"), ("Recursive", "true"), ("ParentId", library), ("SortBy", "SortName"), ("Fields", "MediaSources,Genres,DateCreated"), ("StartIndex", String(read)), ("Limit", "2000")]).records("Items")
             all += found.compactMap(Self.item); read += found.count
             guard found.count >= 2000 else { return all }
         }
@@ -218,7 +240,7 @@ struct JellyfinClient: MusicClient {
     // Playlists and collections
 
     func playlists(_ library: String) async throws -> [Item] {
-        try await get("/Items", [("IncludeItemTypes", "Playlist"), ("Recursive", "true"), ("Fields", "ChildCount,DateCreated,SortName"), ("SortBy", "SortName")])
+        try await get("/Items", [("IncludeItemTypes", "Playlist"), ("Recursive", "true"), ("Fields", "ChildCount,DateCreated,SortName,Overview"), ("SortBy", "SortName")])
             .records("Items").filter { $0.string("MediaType") != "Video" }.compactMap(Self.item)
     }
     func tracks(ofPlaylist id: String) async throws -> [Item] {
@@ -232,10 +254,15 @@ struct JellyfinClient: MusicClient {
     }
     func rename(_ list: Item, to title: String) async throws {
         guard list.kind == .collection else { return try await send("POST", "/Playlists/\(list.ratingKey)", body: ["Name": title]) }
-        // Everything about it has to be sent back along with the new name.
+        try await change(list, "Name", to: title)
+    }
+    func describe(_ list: Item, as text: String) async throws { try await change(list, "Overview", to: text) }
+    func removePicture(of list: Item) async throws { try await send("DELETE", "/Items/\(list.ratingKey)/Images/Primary") }
+    /// Everything about it has to be sent back along with what's new.
+    private func change(_ list: Item, _ key: String, to text: String) async throws {
         let data = try await HTTP.data("GET", HTTP.url(baseURL + "/Items/\(list.ratingKey)", [("userId", userID)]), headers: headers)
         guard var all = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw PlexError.badResponse }
-        all["Name"] = title
+        all[key] = text
         try await send("POST", "/Items/\(list.ratingKey)", body: all)
     }
     func setPicture(_ jpeg: Data, of list: Item) async throws {

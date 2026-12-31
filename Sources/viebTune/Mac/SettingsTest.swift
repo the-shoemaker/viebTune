@@ -10,11 +10,11 @@ extension DevTools {
         button.performClick(nil)
     }
     private typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-    @MainActor private static func picture(_ window: NSWindow) -> CGImage? {
+    @MainActor static func picture(_ window: NSWindow) -> CGImage? {
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
         return unsafeBitCast(symbol, to: Capture.self)(.null, 1 << 3, UInt32(window.windowNumber), 1)?.takeRetainedValue()
     }
-    nonisolated private static func write(_ image: CGImage, _ path: String) { try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path)) }
+    nonisolated static func write(_ image: CGImage, _ path: String) { try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path)) }
     private static func say(_ text: String) { FileHandle.standardOutput.write(Data((text + "\n").utf8)) }
 
     @MainActor private static func scrollers(in view: NSView?) -> [NSScrollView] {

@@ -15,8 +15,9 @@ struct RootView: View {
         .animation(.smooth(duration: 0.45), value: store.isOpen)
         .preferredColorScheme(store.isOpen ? look.scheme : .dark)
         .onChange(of: look, initial: true) { NSApp.appearance = look.appearance }
-        .overlay(alignment: .bottom) { Notice() }
+        .overlay(alignment: .bottom) { if !store.isOpen { Notice() } }
         .modifier(Prompts())
+        .onOpenURL { Remote.open($0) }
         .onAppear { store.start(); SettingsWindow.openLibrary = { [openWindow] in openWindow(id: "main") } }
     }
 
@@ -100,7 +101,12 @@ private struct Detail: View {
                     .zIndex(2)
             }
         }
-        .overlay(alignment: .bottom) { SelectionBar().padding(.bottom, PlayerBar.height + 12).padding(.trailing, open && room.page ? panel : 0) }
+        // Over the middle of the player, wherever the sidebar and the panel leave it.
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 10) { Notice(lift: 0).padding(.horizontal, 16); SelectionBar() }
+                // In the big player above its buttons.
+                .padding(.bottom, stage ? 158 : PlayerBar.height + 12).padding(.trailing, open && (stage ? room.stage : room.page) ? panel : 0)
+        }
         .overlay(alignment: .bottom) { if !stage { PlayerBar(space: space, total: width, inset: open && room.page ? panel : 0).transition(.opacity) } }
         .overlay { TravellingCover(space: space, wide: width - (open && room.stage ? panel : 0) > 760) }
         .animation(Navigator.panelMotion, value: room)
@@ -115,18 +121,9 @@ private struct Detail: View {
             if !title.stage, let finder = nav.finder, finder.page == pages.last?.id { ToolbarItem(placement: .primaryAction) { FindField(finder: finder).id(finder.id) }; ToolbarSpacer(.fixed, placement: .primaryAction) }
             // On Home: what's new, a real toolbar button with the system's glass, as in GlassFin.
             if !title.stage, title.panel == .none, nav.path.isEmpty, nav.section == .home { ToolbarItem(placement: .primaryAction) { ActivityBell() } }
-            if title.stage {
-                ToolbarItem(placement: .primaryAction) { StageTools(roomy: width > 340 + StageTools.lyrics + 250) }.sharedBackgroundVisibility(.hidden)
-            } else {
-                if title.panel == .lyrics { ToolbarItemGroup(placement: .primaryAction) { LyricsTools(stage: false) } }
-                if title.panel == .queue {
-                    // As wide as the panel below, so the tabs start at its left edge. The padding keeps the buttons before it off that edge.
-                    ToolbarItem(placement: .primaryAction) { QueueTabs().modifier(ArrivesWhole()).frame(width: Player.shared.undoable == nil ? 250 : 214, alignment: .leading).padding(.leading, 12) }.sharedBackgroundVisibility(.hidden)
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        QueueButtons()
-                        Button("Close", systemImage: "xmark") { nav.toggleQueue() }.help("Close the queue")
-                    }
-                }
+            // The same buttons beside a page and in the big player: they stay where they are and as large as they are when one becomes the other.
+            if title.stage || title.panel != .none {
+                ToolbarItem(placement: .primaryAction) { PanelTools(stage: title.stage, roomy: width > 340 + PanelTools.lyrics + 250) }.sharedBackgroundVisibility(.hidden)
             }
         }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -134,27 +131,34 @@ private struct Detail: View {
 }
 
 private struct LyricsTools: View {
-    let stage: Bool
     private var nav: Navigator { .shared }
     var body: some View {
+        let stage = nav.stage
         LyricsMenu().help("Size, timing and source of the lyrics")
-        Button(stage ? "Show Lyrics Beside" : "Show Lyrics Full Size", systemImage: stage ? "sidebar.trailing" : "arrow.up.left.and.arrow.down.right") { nav.moveLyrics(beside: stage) }
-            .help(stage ? "Move the lyrics to the side" : "Show the lyrics full size")
+        Button { nav.moveLyrics(beside: stage) } label: {
+            Label(stage ? "Show Lyrics Beside" : "Show Lyrics Full Size", systemImage: stage ? "sidebar.trailing" : "arrow.up.left.and.arrow.down.right").contentTransition(.symbolEffect(.replace.offUp))
+        }
+        .animation(.smooth(duration: 0.3), value: stage)
+        .help(stage ? "Move the lyrics to the side" : "Show the lyrics full size")
         Button("Close", systemImage: "xmark") { nav.toggleLyrics() }.help("Close the lyrics")
     }
 }
 
-/// The buttons over the big lyrics, with those of the queue beside them. One toolbar item that never changes its size:
+/// The buttons for the lyrics and the queue. One toolbar item for all of it, whose parts slide and fade:
 /// the toolbar puts new items in place at once, while the panel below still slides in.
-private struct StageTools: View {
+private struct PanelTools: View {
     static let lyrics: CGFloat = 106
+    let stage: Bool
     /// Whether both fit next to each other.
     let roomy: Bool
     private var nav: Navigator { .shared }
-    private let panel: CGFloat = 328
+    private let whole: CGFloat = 328
 
     var body: some View {
-        let queue = nav.panel == .queue
+        // Beside the queue they only fit once the title bar has made room, after the way to the big player.
+        let queue = nav.panel == .queue, words = queue ? nav.stage && stage && roomy : nav.stage || nav.panel == .lyrics
+        // Beside a page as wide as the panel below, so nothing has to move when the lyrics become the queue. In the big player there's room for both.
+        let room = whole + (stage && roomy ? 14 + Self.lyrics : 0)
         ZStack(alignment: .trailing) {
             HStack(spacing: 0) {
                 QueueTabs()
@@ -163,18 +167,24 @@ private struct StageTools: View {
                     QueueButtons()
                     Button("Close", systemImage: "xmark") { nav.toggleQueue() }.help("Close the queue")
                 }
+                .animation(.smooth(duration: 0.28), value: Player.shared.undoable == nil)
             }
-            .frame(width: panel)
+            .frame(width: whole)
             .opacity(queue ? 1 : 0)
-            .offset(x: queue ? 0 : panel)
+            .offset(x: queue ? 0 : stage ? whole : 40)
             .allowsHitTesting(queue).accessibilityHidden(!queue)
-            Pill { LyricsTools(stage: true) }
-                .opacity(queue && !roomy ? 0 : 1)
-                .offset(x: queue ? -(panel + 14) : 0)
-                .allowsHitTesting(!queue || roomy).accessibilityHidden(queue && !roomy)
+            // Comes and goes where it is, and only glides when the queue opens beside it.
+            if words {
+                Pill { LyricsTools() }
+                    .offset(x: queue ? -(whole + 14) : 0)
+                    .transition(.opacity)
+            }
         }
-        .frame(width: panel + (roomy ? 14 + Self.lyrics : 0), height: 36, alignment: .trailing)
+        .frame(width: room, height: 36, alignment: .trailing)
+        // Keeps the buttons before it off the edge of the page.
+        .padding(.leading, stage ? 0 : 12)
         .animation(Platform.reduceMotion ? .easeOut(duration: 0.15) : Navigator.panelMotion, value: queue)
+        .animation(.smooth(duration: 0.25), value: words)
     }
 
     private struct Pill<Content: View>: View {
@@ -193,8 +203,16 @@ private struct StageTools: View {
     }
 
     private struct Plain: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.frame(width: 33, height: 36).contentShape(Rectangle()).opacity(configuration.isPressed ? 0.5 : 0.85)
+        func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+        private struct Face: View {
+            let configuration: Configuration
+            @State private var hovering = false
+            var body: some View {
+                configuration.label.frame(width: 33, height: 36)
+                    .background { Circle().fill(.primary.opacity(hovering ? 0.1 : 0)).padding(2) }
+                    .contentShape(Rectangle()).opacity(configuration.isPressed ? 0.5 : 0.85)
+                    .onHover { hovering = $0 }.animation(.easeOut(duration: 0.15), value: hovering)
+            }
         }
     }
 }

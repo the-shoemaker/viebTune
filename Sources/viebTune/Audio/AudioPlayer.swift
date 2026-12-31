@@ -1,5 +1,6 @@
 import AVFoundation
 import CAudio
+import os
 
 /// One thing to play. `others` are other ways to the same file. `fallback` is a server-converted stream, used only if there's no getting or decoding the file itself.
 struct AudioItem: Sendable {
@@ -103,7 +104,7 @@ final class AudioPlayer: @unchecked Sendable {
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
             guard let self, note.object as? AVAudioEngine === self.engine else { return }
             self.wired.wait()
-            for node in [self.node, self.equalizer, self.limiter] as [AVAudioNode] { self.engine.disconnectNodeOutput(node) }
+            for node in self.nodes { self.engine.disconnectNodeOutput(node) }
             self.connect()
             if self.lock.withLock({ self.wantsToPlay }) { self.startEngine() }
         }
@@ -120,8 +121,10 @@ final class AudioPlayer: @unchecked Sendable {
         gliding?.invalidate(); gliding = nil
         lock.withLock { isWired = false }
         engine = AVAudioEngine()
+        #if !os(watchOS)
         equalizer = AVAudioUnitEQ(numberOfBands: 10)
         limiter = Self.makeLimiter()
+        #endif
         assemble()
         wire()
         equalize(gains)
@@ -137,10 +140,31 @@ final class AudioPlayer: @unchecked Sendable {
     }
 
     private static let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2)!
+    #if os(macOS)
+    /// The speaker somebody chose for this app. Nil: the Mac's.
+    @MainActor static var device: AudioDeviceID? { get { picked.withLock { $0 } } set { picked.withLock { $0 = newValue } } }
+    private static let picked = OSAllocatedUnfairLock<AudioDeviceID?>(initialState: nil)
+
+    /// Goes on out of another speaker. An engine that was sent somewhere once never follows the Mac again, so there's a new one.
+    func changeOutput() {
+        vo_ring_set_playing(ring, false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [self] in
+            wired.wait()
+            engine.stop()
+            rebuild()
+            if lock.withLock({ wantsToPlay }) { startEngine(); vo_ring_set_playing(ring, true) }
+        }
+    }
+    #endif
+
     private func connect() {
-        engine.connect(node, to: equalizer, format: Self.format)
-        engine.connect(equalizer, to: limiter, format: Self.format)
-        engine.connect(limiter, to: engine.mainMixerNode, format: Self.format)
+        #if os(macOS)
+        // Before anything is connected: the way to the speaker is laid with its sample rate.
+        if let device = Self.picked.withLock({ $0 }), engine.outputNode.auAudioUnit.deviceID != device {
+            do { try engine.outputNode.auAudioUnit.setDeviceID(device) } catch { NSLog("Speaker: \(error)") }
+        }
+        #endif
+        for (one, after) in zip(nodes, nodes.dropFirst() + [engine.mainMixerNode]) { engine.connect(one, to: after, format: Self.format) }
     }
 
     private func assemble() {
@@ -152,10 +176,12 @@ final class AudioPlayer: @unchecked Sendable {
             return noErr
         }
         engine.attach(node)
+        #if !os(watchOS)
         for (band, frequency) in zip(equalizer.bands, Equalizer.frequencies) { band.filterType = .parametric; band.frequency = frequency; band.bandwidth = 1; band.gain = 0; band.bypass = false }
         equalizer.bands.first?.filterType = .lowShelf; equalizer.bands.first?.frequency = 44
         equalizer.bands.last?.filterType = .highShelf; equalizer.bands.last?.frequency = 11_000
         engine.attach(equalizer); engine.attach(limiter)
+        #endif
     }
 
     private var monitoring = false
@@ -165,8 +191,21 @@ final class AudioPlayer: @unchecked Sendable {
         if on { monitor?.resume() } else { monitor?.suspend() }
     }
 
+    /// What the sound goes through, one after the other. The watch has no equalizer.
+    private var nodes: [AVAudioNode] {
+        #if os(watchOS)
+        [node]
+        #else
+        [node, equalizer, limiter]
+        #endif
+    }
+
     // MARK: Equalizer
 
+    #if os(watchOS)
+    func equalize(_ gains: [Float]) {}
+    private var wantedGains: [Float] = [], gliding: Timer?
+    #else
     private var equalizer = AVAudioUnitEQ(numberOfBands: 10)
     /// Catches what a boost would push over the top. Leaves everything below that alone.
     private var limiter = makeLimiter()
@@ -200,6 +239,8 @@ final class AudioPlayer: @unchecked Sendable {
         wired.wait()
         limiter.installTap(onBus: 0, bufferSize: 4096, format: nil) { buffer, _ in if let p = buffer.floatChannelData { use(p[0], Int(buffer.frameLength)) } }
     }
+
+    #endif
 
     // MARK: Controls (main thread)
 
@@ -470,7 +511,9 @@ final class AudioPlayer: @unchecked Sendable {
         wired.wait()
         guard !engine.isRunning else { return }
         do {
-            #if os(iOS)
+            #if os(watchOS)
+            guard hasOutput else { return findOutput() }
+            #elseif os(iOS)
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
             try AVAudioSession.sharedInstance().setActive(true)
             #endif
@@ -482,6 +525,29 @@ final class AudioPlayer: @unchecked Sendable {
             DispatchQueue.main.async { [weak self] in if let self, self.lock.withLock({ self.wantsToPlay }), !self.engine.isRunning { self.onEvent?(.silenced) } }
         }
     }
+
+    #if os(watchOS)
+    /// Whether the system has let us play since the last pause. Until then nobody knows where the sound goes.
+    private var hasOutput = false
+    private var isAsking = false
+    /// Out of the headphones that are connected. Without any, the system shows its list of them, and music starts once one is chosen.
+    private func findOutput() {
+        guard !isAsking else { return }
+        isAsking = true
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+        session.activate(options: []) { [weak self] worked, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isAsking = false
+                guard self.lock.withLock({ self.wantsToPlay }) else { return }
+                if worked { self.hasOutput = true; self.startEngine() } else { self.onEvent?(.silenced) }
+            }
+        }
+    }
+    /// Headphones went away, or somebody wants others.
+    func forgetOutput() { hasOutput = false }
+    #endif
 
     private func currentSegment() -> Segment? {
         let played = vo_ring_played(ring)

@@ -20,6 +20,14 @@ enum SyncMode: String, CaseIterable, Identifiable {
         case .off: say("Not Synced")
         }
     }
+    /// Beside each other there's little room.
+    var short: String {
+        switch self {
+        case .word: say("Words")
+        case .line: say("Lines")
+        case .off: say("Off")
+        }
+    }
 }
 
 enum DisplayMode: String, CaseIterable, Identifiable {
@@ -70,7 +78,7 @@ final class LyricsWindowState: ObservableObject {
         #if os(iOS)
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { LyricsWindowState.shared.isVisible = false } }
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { LyricsWindowState.shared.isVisible = true } }
-        #else
+        #elseif os(macOS)
         func on(_ name: Notification.Name, _ action: @escaping @MainActor (NSWindow) -> Void) {
             center.addObserver(forName: name, object: nil, queue: .main) { note in
                 nonisolated(unsafe) let window = note.object as? NSWindow
@@ -196,7 +204,12 @@ final class LyricsSession: ObservableObject {
     }
 
     /// Looking them up online was switched on or off.
-    func settingChanged() { if track != nil, lyrics == nil { load() } }
+    func settingChanged() {
+        if track != nil, lyrics == nil { load() }
+        #if os(iOS)
+        WatchLink.shared.tell()
+        #endif
+    }
     func turnOn() { UserDefaults.standard.set(true, forKey: LyricsProvider.setting); settingChanged() }
 
     func retry() {
@@ -272,7 +285,7 @@ final class LyricsSession: ObservableObject {
         guard let track else { return }
         #if os(iOS)
         importing = true
-        #else
+        #elseif os(macOS)
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText, .xml, .text] + Self.fileExtensions.compactMap { UTType(filenameExtension: $0) }
         panel.allowsOtherFileTypes = true

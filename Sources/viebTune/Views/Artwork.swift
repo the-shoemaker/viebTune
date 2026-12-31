@@ -1,5 +1,8 @@
+#if !os(watchOS)
 import CoreImage
+#endif
 import CryptoKit
+import ImageIO
 import SwiftUI
 
 /// Covers stay here until there are too many, the ones not seen for longest go first. The system's own cache forgets
@@ -9,7 +12,11 @@ private final class PictureMemory: @unchecked Sendable {
     private let lock = NSLock()
     private var all: [String: Kept] = [:]
     private var total = 0, clock = 0
+    #if os(watchOS)
+    private static let limit = 24 << 20
+    #else
     private static let limit = 200 << 20
+    #endif
     private var pressure: DispatchSourceMemoryPressure?
 
     init() {
@@ -64,7 +71,11 @@ enum PictureFiles {
     static func tidy() {
         // Versions before this one left it to the system's cache, which kept sign-ins beside the pictures.
         for old in ["Artwork", "Cache.db", "Cache.db-shm", "Cache.db-wal", "fsCachedData"] { try? FileManager.default.removeItem(at: caches.appendingPathComponent(old)) }
+        #if os(watchOS)
+        Storage.prune(folder, limit: 100 << 20)
+        #else
         Storage.prune(folder, limit: 500 << 20)
+        #endif
     }
 }
 
@@ -152,6 +163,7 @@ actor ImageLoader {
         return image
     }
 
+    #if !os(watchOS)
     private static let filters = CIContext(options: [.cacheIntermediates: false])
 
     /// The cover as soft, slightly muted colour.
@@ -176,6 +188,7 @@ actor ImageLoader {
         memory.keep(image, key, cost: result.width * result.height * 4)
         return image
     }
+    #endif
 }
 
 struct Artwork: View {
@@ -240,6 +253,7 @@ struct Artwork: View {
     }
 }
 
+#if !os(watchOS)
 /// A cover blurred beyond recognition. Worked out once as a small picture: blurring live costs the graphics chip dearly in every frame.
 struct BlurredCover: View {
     let path: String?
@@ -261,6 +275,8 @@ struct BlurredCover: View {
         }
     }
 }
+
+#endif
 
 /// Behind the player and lyrics: the cover's own colours as soft light, rich but always dark enough for white text.
 struct ArtworkBackdrop: View {

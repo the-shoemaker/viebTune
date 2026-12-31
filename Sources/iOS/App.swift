@@ -1,5 +1,6 @@
 import AuthenticationServices
 import AVKit
+import Intents
 import SwiftUI
 import WebKit
 
@@ -13,7 +14,7 @@ struct PlayerApp: App {
     var body: some Scene {
         WindowGroup { RootView() }
             .commands { PlayerCommands() }
-            .onChange(of: phase) { if phase == .background { Player.shared.save(); Downloads.shared.finishSaving() }; if phase == .active { LibraryStore.shared.lookForNews(); AppScreens.shared.check() } }
+            .onChange(of: phase) { if phase == .background { Player.shared.save(); Downloads.shared.finishSaving(); SettingsSync.shared.leaving() }; if phase == .active { LibraryStore.shared.lookForNews(); SettingsSync.shared.look(); AppScreens.shared.check() } }
     }
 }
 
@@ -25,6 +26,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Storage.tidyLater()
         return true
     }
+
+    /// "Hey Siri, play …": answered by the app itself, without a window.
+    func application(_ application: UIApplication, handlerFor intent: INIntent) -> Any? { intent is INPlayMediaIntent ? PlayMedia.shared : nil }
 
     /// Downloads finished while the app was closed. Opening the list again collects them.
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
@@ -85,7 +89,11 @@ struct RootView: View {
         .preferredColorScheme(store.isOpen ? look.scheme : .dark)
         .modifier(Prompts(isPage: true))
         .appScreens(.shared)
-        .onAppear { store.start(); KeyboardCloser.shared.watch(); AppScreens.welcome() }
+        .onAppear { store.start(); WatchLink.shared.start(); KeyboardCloser.shared.watch(); AppScreens.welcome() }
+        .onOpenURL { Remote.open($0) }
+        #if DEV
+        .overlay { if AppInfo.isDemo, AppInfo.env["VIEBTUNE_SHOW"]?.contains("locktour") == true { LockTour() } }
+        #endif
         #if !STORE
         .onAppear { FilmDot.shared.start() }
         #endif
@@ -530,7 +538,10 @@ struct PlayerCommands: Commands {
     private var nav: Navigator { .shared }
     var body: some Commands {
         CommandGroup(replacing: .appSettings) { Button("Settings…") { nav.showsSettings = true }.keyboardShortcut(",") }
-        CommandGroup(replacing: .newItem) { Button("New Playlist…") { nav.prompt = .newPlaylist([]) }.keyboardShortcut("n").disabled(!LibraryStore.shared.canEdit) }
+        CommandGroup(replacing: .newItem) {
+            Button("New Playlist…") { nav.prompt = .newPlaylist([]) }.keyboardShortcut("n").disabled(!LibraryStore.shared.canEdit)
+            Button("New Smart Playlist…") { nav.playlistSheet = .newSmart(SmartRules(), name: "") }.keyboardShortcut("n", modifiers: [.command, .option]).disabled(!LibraryStore.shared.canEdit)
+        }
         CommandMenu("Controls") {
             Button(player.isPlaying ? "Pause" : "Play") { player.toggle() }.keyboardShortcut(.space, modifiers: [])
             Button("Next") { player.next() }.keyboardShortcut(.rightArrow)
@@ -728,7 +739,7 @@ struct MiniPlayer: View {
     private var song: some View {
         let cover = card.small.width
         return HStack(spacing: 10) {
-            Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 160, shape: .rounded(card.smallRadius)) }.tellsWhySilent(radius: card.smallRadius).frame(width: cover, height: cover)
+            MeltingCover(path: player.track?.thumb, pixels: 160, shape: .rounded(card.smallRadius)).tellsWhySilent(radius: card.smallRadius).frame(width: cover, height: cover)
                 .opacity(isCopy ? 0 : 1) // The big one's cover is on its way to this place.
             Melting(key: player.track?.id) { VStack(alignment: .leading, spacing: 0) {
                 Text(player.track?.title ?? say("Not Playing")).font(.system(size: 14, weight: .semibold))
@@ -873,7 +884,7 @@ struct NowPlaying: View {
     }
 
     private func artwork(radius: CGFloat, small: Bool = false) -> some View {
-        Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 1200, shape: .rounded(0)) }
+        MeltingCover(path: player.track?.thumb, pixels: 1200, shape: .rounded(0))
             .tellsWhySilent()
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
             // As deep as the cover is big: the large one's shadow would drown a small one.
@@ -935,7 +946,15 @@ private struct RoutePicker: UIViewRepresentable {
         view.activeTintColor = tint
         return view
     }
-    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        // A widget asked for it: the system has no other way to open the list than its own button.
+        guard Navigator.shared.asksForSpeaker else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            guard Navigator.shared.asksForSpeaker, view.window != nil else { return }
+            Navigator.shared.asksForSpeaker = false
+            view.subviews.compactMap { $0 as? UIButton }.first?.sendActions(for: .touchUpInside)
+        }
+    }
 }
 
 // MARK: - Sign-in
@@ -1013,8 +1032,51 @@ enum DevTools {
                 case "search": nav.place = .search; if parts.count > 1 { nav.search = parts[1] }
                 case "album": nav.open(.album(id: parts[1]))
                 case "artist": nav.open(.artist(id: parts[1], name: ""))
-                case "playlist": nav.open(.playlist(id: parts[1]))
+                case "playlist": // by its number, as the pretend server knows it
+                    for _ in 0..<100 where LibraryStore.shared.playlists == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                    nav.open(.playlist(id: LibraryStore.shared.playlists?.first { $0.ratingKey.hasSuffix("~" + parts[1]) }?.ratingKey ?? parts[1]))
                 case "history": nav.open(.history)
+                case "playlists": nav.open(.playlists)
+                case "foldered": // two folders, one of them with two playlists in it
+                    for _ in 0..<100 where LibraryStore.shared.playlists == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                    let lists = (LibraryStore.shared.playlists ?? []).map(\.ratingKey), folders = PlaylistFolders.shared
+                    folders.replaceAll([]); guard lists.count > 2 else { break }
+                    folders.put(lists[2], in: folders.make("Trips", with: lists[1])); folders.make("A Folder with a Rather Long Name")
+                case "nofolders": PlaylistFolders.shared.replaceAll([])
+                case "smart":
+                    for _ in 0..<200 where SongIndex.shared.songs == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                    var filter = PartFilter(); filter.rules = [PartFilterRule("title", .contains, text: "e"), PartFilterRule("year", .atLeast, number: 1990)]
+                    nav.playlistSheet = .newSmart(SmartRules(filter: filter, order: Sorting(.title), limit: 50), name: "Songs with an E")
+                case "sheet": // merge, doubles, smooth or edit, for the playlist whose page is open
+                    for _ in 0..<100 where LibraryStore.shared.playlists == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                    try? await Task.sleep(for: .seconds(1))
+                    if let list = LibraryStore.shared.playlists?.first(where: { $0.ratingKey.hasSuffix(parts[2]) }) { nav.playlistSheet = parts[1] == "merge" ? .merge(list) : parts[1] == "doubles" ? .doubles(list) : parts[1] == "smooth" ? .smooth(list) : .edit(list) }
+                case "transfer": // export, one, import, or ready: an export of everything, about to come into a library without two of its albums
+                    let store = LibraryStore.shared
+                    for _ in 0..<200 where store.playlists == nil || store.albums == nil || SongIndex.shared.songs == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                    switch parts[1] {
+                    case "export": nav.playlistSheet = .export(nil)
+                    case "one": if let list = store.playlists?.first { nav.playlistSheet = .export([list]) }
+                    case "import": nav.playlistSheet = .importing
+                    default:
+                        MissingSongs.shared.clear()
+                        guard let made = try? await Exporter.library(covers: true, tell: { _, _ in }), let zip = try? await Exporter.save(made), let url = AppInfo.env["VIEBTUNE_SERVER"] else { break }
+                        for album in (store.albums ?? []).prefix(2) { _ = try? await URLSession.shared.data(from: URL(string: url + "/test/lose?album=" + album.title.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!) }
+                        SongIndex.shared.clear(); store.reload(); try? await Task.sleep(for: .seconds(2))
+                        for _ in 0..<200 where SongIndex.shared.songs == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                        if parts[1] == "notice" { // as if its window had been closed
+                            Importer.shared.open([zip])
+                            for _ in 0..<200 { if case .ready = Importer.shared.phase { break }; try? await Task.sleep(for: .milliseconds(50)) }
+                            Importer.shared.start()
+                        } else { nav.playlistSheet = .importing; try? await Task.sleep(for: .seconds(1)); Importer.shared.open([zip]) }
+                    }
+                case "pins": // one of each kind, through the same door as their menu
+                    let store = LibraryStore.shared, layout = SidebarLayout.shared
+                    for _ in 0..<200 where store.playlists == nil || store.albums == nil || store.collections == nil || SongIndex.shared.songs == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                    for old in layout.pins { layout.pin(old, false) }
+                    HomeLayout.shared.reset(); try? await Task.sleep(for: .seconds(1))
+                    for new in [store.albums?.dropFirst(3).first, store.artists?.first, store.playlists?.first, SongIndex.shared.songs?.dropFirst(9).first, store.collections?.first, store.albums?.last].compactMap({ $0 }) { layout.pin(new, true) }
+                    if parts.count > 1 { nav.playlistSheet = .pins }
                 case "artists": nav.open(.artists)
                 case "rated": nav.open(.rated)
                 case "home": nav.place = .home

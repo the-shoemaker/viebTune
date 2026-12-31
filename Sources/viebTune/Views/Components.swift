@@ -124,15 +124,52 @@ private struct LinkPointer: ViewModifier {
 struct Melting<Key: Hashable, Content: View>: View {
     let key: Key
     var alignment = Alignment.leading
-    /// Pictures only fade.
-    var isPicture = false
     @ViewBuilder let content: Content
 
     var body: some View {
         ZStack(alignment: alignment) {
-            content.id(key).transition(isPicture || Platform.reduceMotion ? AnyTransition.opacity : AnyTransition(.blurReplace(.downUp)))
+            content.id(key).transition(Platform.reduceMotion ? AnyTransition.opacity : AnyTransition(.blurReplace(.downUp)))
         }
-        .animation(.smooth(duration: isPicture ? 0.6 : 0.5), value: key)
+        .animation(.smooth(duration: 0.5), value: key)
+    }
+}
+
+extension View {
+    /// A small panel over the player. On iPhone and iPad it's dark like the player: clear glass takes on whatever colour is behind it, and nobody could read it.
+    @ViewBuilder func panelOverPlayer() -> some View {
+        #if os(iOS)
+        foregroundStyle(Color.white).tint(.white).environment(\.colorScheme, .dark)
+            .presentationCompactAdaptation(.popover)
+            // For its little arrow.
+            .preferredColorScheme(.dark)
+            .presentationBackground { Rectangle().fill(.regularMaterial).overlay(.black.opacity(0.25)).environment(\.colorScheme, .dark) }
+        #else
+        self
+        #endif
+    }
+}
+
+/// The cover of what's playing. The new one is there at once and never see-through: the old one lies on top and fades away.
+/// If both faded, a fade that's cut short could leave the place empty.
+struct MeltingCover: View {
+    let path: String?
+    let pixels: Int
+    let shape: Artwork.Shape
+    @State private var current: String?
+    @State private var old: String??
+    @State private var strength = 0.0
+    @State private var changes = 0
+
+    var body: some View {
+        Artwork(path: path, pixels: pixels, shape: shape)
+            .overlay { if let old { Artwork(path: old, pixels: pixels, shape: shape).opacity(strength).id(changes) } }
+            .onAppear { current = path }
+            .onChange(of: path) {
+                old = .some(current); current = path; strength = 1
+                changes += 1
+                let mine = changes
+                withAnimation(.smooth(duration: 0.6)) { strength = 0 } completion: { if changes == mine { old = nil } }
+            }
     }
 }
 
@@ -533,13 +570,6 @@ struct ItemMenu: View {
     private var player: Player { .shared }
     private var store: LibraryStore { .shared }
     private var nav: Navigator { .shared }
-    private var hasSidebar: Bool {
-        #if os(macOS)
-        true
-        #else
-        SidebarLayout.shared.isThere
-        #endif
-    }
 
     private var mono: Binding<Bool> { Binding(get: { Mono.shared.has(item) }, set: { Mono.shared.set(item, $0) }) }
 
@@ -578,8 +608,14 @@ struct ItemMenu: View {
             Button("Add to Queue", systemImage: "text.append") { withTracks(player.addToQueue) }
             Divider()
         }
-        if [.track, .album, .artist, .playlist, .collection].contains(item.kind) { DownloadMenuItem(item: item); Divider() }
-        AddToPlaylistMenu(withTracks: withTracks)
+        if [.track, .album, .artist, .playlist, .collection].contains(item.kind) {
+            DownloadMenuItem(item: item)
+            #if os(iOS)
+            WatchMenuItem(item: item)
+            #endif
+            Divider()
+        }
+        AddToPlaylistMenu(items: [item], withTracks: withTracks)
         RateMenu(item: item)
         if item.kind == .track, !isPlaying { Toggle("Play in Mono", systemImage: "speaker.wave.1", isOn: mono) }
         if item.kind == .album || item.kind == .artist {
@@ -588,7 +624,7 @@ struct ItemMenu: View {
                 Button("New Collection…") { nav.prompt = .newCollection(item) }
                 Divider()
                 ForEach((store.collections ?? []).filter { $0.subtype == type && !$0.smart && $0.ratingKey != collection?.ratingKey }) { target in
-                    Button(target.title) { store.add(item, toCollection: target) }
+                    Listed(title: target.title, share: ListMembers.shared.share(of: [item], in: target)) { store.add(item, toCollection: target) }
                 }
             }
             .disabled(!store.canEdit)
@@ -597,21 +633,33 @@ struct ItemMenu: View {
         if let playlist, !playlist.smart, item.playlistItemID != nil || item.playlistEntry != nil {
             Button("Remove from Playlist", systemImage: "minus.circle") { store.remove(item, from: playlist) }.disabled(!store.canEdit)
         }
-        if hasSidebar, SidebarLayout.canPin(item) {
-            let pinned = SidebarLayout.shared.isPinned(item)
-            Button(pinned ? "Remove from Sidebar" : "Pin to Sidebar", systemImage: pinned ? "pin.slash" : "pin") { SidebarLayout.shared.pin(item, !pinned) }
+        let pinned = SidebarLayout.shared.isPinned(item)
+        if pinned || SidebarLayout.canPin(item) {
+            Button(SidebarLayout.isUsed ? pinned ? "Remove from Sidebar" : "Pin to Sidebar" : pinned ? "Unpin from Home" : "Pin to Home", systemImage: pinned ? "pin.slash" : "pin") {
+                SidebarLayout.shared.pin(item, !pinned)
+                // On a page with a sidebar you see it happen.
+                if !SidebarLayout.isUsed { Haptics.drop(); store.notice = pinned ? say("Unpinned “\(item.title)”") : say("“\(item.title)” is on Home now") }
+            }
         }
         if item.kind == .collection {
             Divider()
-            Button("Rename…", systemImage: "pencil") { nav.prompt = .rename(item) }.disabled(!store.canEdit)
+            Button("Edit Collection…", systemImage: "pencil") { nav.playlistSheet = .edit(item) }.disabled(!store.canEdit)
             Button(role: .destructive) { nav.prompt = .delete(item) } label: { TrashLabel("Delete Collection…") }.disabled(!store.canEdit)
         }
         if item.kind == .playlist {
             Divider()
+            PlaylistFolderMenu(playlist: item)
+            Button("Export…", systemImage: "square.and.arrow.up") { nav.playlistSheet = .export([item]) }.disabled(!store.canEdit)
             Group {
-                if item.smart { Button("Rename…", systemImage: "pencil") { nav.prompt = .rename(item) } } else {
+                if item.smart { Button("Edit Smart Playlist…", systemImage: "slider.horizontal.3") { nav.playlistSheet = .smart(item) }; Button("Duplicate", systemImage: "plus.square.on.square") { store.duplicate(item) } } else {
                     Button("Add Songs…", systemImage: "plus") { nav.playlistSheet = .fill(item) }
                     Button("Edit Playlist…", systemImage: "pencil") { nav.playlistSheet = .edit(item) }
+                    Menu("Organize", systemImage: "wand.and.stars") {
+                        Button("Duplicate", systemImage: "plus.square.on.square") { store.duplicate(item) }
+                        Button("Merge with Others…", systemImage: "arrow.triangle.merge") { nav.playlistSheet = .merge(item) }
+                        Button("Find Doubles…", systemImage: "square.on.square.dashed") { nav.playlistSheet = .doubles(item) }
+                        Button("Smooth Order…", systemImage: "waveform.path") { nav.playlistSheet = .smooth(item) }
+                    }
                 }
                 Button(role: .destructive) { nav.prompt = .delete(item) } label: { TrashLabel("Delete Playlist…") }
             }

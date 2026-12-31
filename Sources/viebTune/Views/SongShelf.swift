@@ -84,7 +84,7 @@ struct SongsPage: View {
                     Button("Shuffle", systemImage: "shuffle") { Player.shared.play(kept, shuffled: true, title: title) }.buttonStyle(QuietButton(small: true)).disabled(kept.isEmpty)
                     if items.count > 1 { MusicFilterButton(filter: $filter, items: items, kind: .track) }
                 }
-                MusicFilterChips(filter: $filter, kind: .track)
+                MusicFilterChips(filter: $filter, kind: .track, shown: found)
                 if kept.isEmpty, !items.isEmpty { PartFilterEmpty(filter: $filter) } else if found.isEmpty, !find.isEmpty { NothingFound(text: find) }
                 TrackList(tracks: found, all: kept, style: .mixed, title: title)
             }

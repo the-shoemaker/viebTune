@@ -1,27 +1,43 @@
 #!/bin/zsh
 # Builds a small, static, audio-only FFmpeg (LGPL) outside the project folder.
-#   scripts/build-ffmpeg.sh [macos|iphoneos|iphonesimulator]
+#   scripts/build-ffmpeg.sh [macos|iphoneos|iphonesimulator|watchos|watchsimulator]
 # It decodes every format locally, so playback never depends on what a browser or the server supports.
 set -euo pipefail
 
 VERSION="9.1"
 SHA256="1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
 CACHE="${VIEBTUNE_BUILD_CACHE:-$HOME/Library/Caches/viebTune-build}"
-PLATFORM="${1:-macos}"
+PLATFORM="${1:-macos}"; ARCHS=(arm64); EXTRA=()
 case "$PLATFORM" in
   macos) OUT="$CACHE/ffmpeg"; FLAGS="-mmacosx-version-min=26.0"; CROSS=(--cc=clang); export MACOSX_DEPLOYMENT_TARGET=26.0 ;;
   iphoneos) OUT="$CACHE/ffmpeg-$PLATFORM"; FLAGS="-miphoneos-version-min=26.0" ;;
   iphonesimulator) OUT="$CACHE/ffmpeg-$PLATFORM"; FLAGS="-mios-simulator-version-min=26.0" ;;
+  # Watches up to Series 8 have a 64 bit chip with 32 bit addresses, newer ones are like an iPhone. One library for both.
+  watchos) OUT="$CACHE/ffmpeg-$PLATFORM"; FLAGS="-mwatchos-version-min=26.0"; ARCHS=(arm64_32 arm64) ;;
+  watchsimulator) OUT="$CACHE/ffmpeg-$PLATFORM"; FLAGS="-mwatchos-simulator-version-min=26.0" ;;
   *) echo "Unknown platform $PLATFORM"; exit 1 ;;
 esac
+STAMP="$OUT/.built-$VERSION-2"
+[[ -f "$STAMP" ]] && exit 0
+# Each kind of chip on its own, then put together.
+if (( ${#ARCHS[@]} > 1 && ! ${+VIEBTUNE_ARCH} )); then
+  for arch in $ARCHS; do VIEBTUNE_ARCH=$arch "$0" "$PLATFORM"; done
+  rm -rf "$OUT"; mkdir -p "$OUT/lib"; cp -R "$OUT-$ARCHS[1]/include" "$OUT/include"
+  for lib in "$OUT-$ARCHS[1]"/lib/*.a; do lipo -create "$OUT"-${^ARCHS}/lib/"${lib:t}" -output "$OUT/lib/${lib:t}"; done
+  touch "$STAMP"; exit 0
+fi
+ARCH="${VIEBTUNE_ARCH:-arm64}"
+if (( ${+VIEBTUNE_ARCH} )); then OUT="$OUT-$ARCH"; fi
 if [[ "$PLATFORM" != macos ]]; then
-  FLAGS="-arch arm64 -isysroot $(xcrun --sdk "$PLATFORM" --show-sdk-path) $FLAGS"
+  FLAGS="-arch $ARCH -isysroot $(xcrun --sdk "$PLATFORM" --show-sdk-path) $FLAGS"
+  # Its hand written parts assume 64 bit addresses.
+  [[ "$ARCH" == arm64_32 ]] && EXTRA=(--disable-asm)
   CROSS=(--enable-cross-compile --target-os=darwin --cc="$(xcrun --sdk "$PLATFORM" -f clang)")
 fi
 STAMP="$OUT/.built-$VERSION-2"
 [[ -f "$STAMP" ]] && exit 0
 
-SRC="$CACHE/ffmpeg-src/$PLATFORM"
+SRC="$CACHE/ffmpeg-src/$PLATFORM-$ARCH"
 mkdir -p "$SRC"
 cd "$CACHE/ffmpeg-src"
 TARBALL="ffmpeg-$VERSION.tar.xz"
@@ -42,7 +58,7 @@ DECODERS=(aac aac_latm ac3 eac3 alac amrnb amrwb ape atrac1 atrac3 atrac3al atra
 PARSERS=(aac aac_latm ac3 cook dca flac mlp mpegaudio opus sbc tak vorbis)
 
 echo "› Building FFmpeg for $PLATFORM (audio decoders only)"
-./configure --prefix="$OUT" "${CROSS[@]}" --arch=arm64 --extra-cflags="$FLAGS" --extra-ldflags="$FLAGS" \
+./configure --prefix="$OUT" "${CROSS[@]}" --arch=arm64 "${EXTRA[@]}" --extra-cflags="$FLAGS" --extra-ldflags="$FLAGS" \
   --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-network \
   --disable-avdevice --disable-avfilter --disable-swscale --enable-static --disable-shared --enable-pic --disable-debug \
   --enable-demuxer="${(j:,:)DEMUXERS}" --enable-decoder="${(j:,:)DECODERS}" --enable-parser="${(j:,:)PARSERS}" \

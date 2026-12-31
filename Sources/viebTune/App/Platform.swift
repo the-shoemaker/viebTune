@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 
 #if os(macOS)
@@ -5,6 +6,9 @@ import AppKit
 typealias PlatformImage = NSImage
 #else
 import UIKit
+#if os(watchOS)
+import WatchKit
+#endif
 typealias PlatformImage = UIImage
 #endif
 
@@ -15,6 +19,29 @@ extension PlatformImage {
         #else
         UIImage(cgImage: image)
         #endif
+    }
+}
+
+extension PlatformImage {
+    var bitmap: CGImage? {
+        #if os(macOS)
+        cgImage(forProposedRect: nil, context: nil, hints: nil)
+        #else
+        cgImage
+        #endif
+    }
+    /// Small enough to be handed to a widget.
+    func jpeg(within side: Int, quality: Double = 0.82) -> Data? {
+        guard let bitmap else { return nil }
+        let scale = min(1, Double(side) / Double(max(bitmap.width, bitmap.height, 1)))
+        let width = max(Int(Double(bitmap.width) * scale), 1), height = max(Int(Double(bitmap.height) * scale), 1)
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(bitmap, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let data = NSMutableData()
+        guard let image = context.makeImage(), let file = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(file, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        return CGImageDestinationFinalize(file) ? data as Data : nil
     }
 }
 
@@ -42,7 +69,7 @@ struct TrashLabel: View {
             let symbol = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: [.systemRed.withAlphaComponent(isEnabled ? 1 : 0.35)]))
             if let symbol { Image(nsImage: symbol) }
             #else
-            if let symbol = UIImage(systemName: "trash")?.withTintColor(.systemRed.withAlphaComponent(isEnabled ? 1 : 0.35), renderingMode: .alwaysOriginal) { Image(uiImage: symbol) }
+            if let symbol = UIImage(systemName: "trash")?.withTintColor(UIColor(.red).withAlphaComponent(isEnabled ? 1 : 0.35), renderingMode: .alwaysOriginal) { Image(uiImage: symbol) }
             #endif
         }
     }
@@ -53,6 +80,8 @@ enum Platform {
     static var reduceMotion: Bool {
         #if os(macOS)
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #elseif os(watchOS)
+        WKAccessibilityIsReduceMotionEnabled()
         #else
         UIAccessibility.isReduceMotionEnabled
         #endif
@@ -62,6 +91,8 @@ enum Platform {
     static var isInFront: Bool {
         #if os(macOS)
         NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
+        #elseif os(watchOS)
+        WKApplication.shared().applicationState == .active
         #else
         UIApplication.shared.applicationState == .active
         #endif
@@ -71,6 +102,7 @@ enum Platform {
     /// Beside the sidebar, once a page has been laid out there.
     static var room: CGSize?
     #endif
+    #if !os(watchOS)
     /// How big a page really is, for previews.
     static var page: CGSize {
         #if os(macOS)
@@ -80,6 +112,7 @@ enum Platform {
         return room ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene).map { $0.windows.first?.bounds.size ?? $0.screen.bounds.size } }.first ?? CGSize(width: 390, height: 844)
         #endif
     }
+    #endif
 
     /// How servers list this app in their dashboard and logs: "viebTune (Living Room Mac)".
     nonisolated static let clientName: String = {
@@ -99,6 +132,9 @@ enum Platform {
     /// What uses up someone's data plan.
     static var mobileNet: String { say("Hotspots") }
     static let onUsualNet: LocalizedStringResource = "On Wi-Fi and Ethernet", onMobileNet: LocalizedStringResource = "On Hotspots", alsoOnMobileNet: LocalizedStringResource = "Also on Hotspots"
+    #elseif os(watchOS)
+    nonisolated static let name = "watchOS", device = "Apple Watch", isTouch = true
+    static var mobileNet: String { say("Mobile Data") }
     #else
     nonisolated static let name = "iOS", isTouch = true
     nonisolated static let device: String = {
@@ -116,7 +152,7 @@ enum Platform {
 let pageMargin: CGFloat = 28
 /// Titles start close under the buttons in the title bar.
 let pageTopRoom: CGFloat = 2
-#else
+#elseif os(iOS)
 /// Lines up with the system's large titles, and leaves more room beside them in a big window.
 @MainActor var pageMargin = margin(for: Platform.page.width)
 func margin(for width: CGFloat) -> CGFloat { width < 414 ? 16 : width < 700 ? 20 : 28 }

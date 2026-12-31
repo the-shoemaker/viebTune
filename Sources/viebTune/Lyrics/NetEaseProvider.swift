@@ -1,4 +1,4 @@
-#if !STORE
+#if !STORE || NETEASE
 import Foundation
 
 /// Second lyrics source: NetEase Cloud Music has a very large catalog (incl. many

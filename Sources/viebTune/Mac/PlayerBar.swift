@@ -50,7 +50,7 @@ struct PlayerBar: View, Animatable {
     private var nowPlaying: some View {
         HStack(spacing: 11) {
             Button { nav.showStage(true) } label: {
-                Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 160, shape: .rounded(8)) }.tellsWhySilent(radius: 8).modifier(CoverPlace(id: "bar", space: space)).frame(width: 46, height: 46)
+                MeltingCover(path: player.track?.thumb, pixels: 160, shape: .rounded(8)).tellsWhySilent(radius: 8).modifier(CoverPlace(id: "bar", space: space)).frame(width: 46, height: 46)
             }
             .buttonStyle(.plain)
             .disabled(player.track == nil)

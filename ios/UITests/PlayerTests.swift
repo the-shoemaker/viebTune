@@ -149,3 +149,31 @@ extension PlayerTests {
         XCTAssertFalse(app.staticTexts["What You Hear"].firstMatch.exists, "gone"); XCTAssert(isOpen, "the player is still there"); picture("after")
     }
 }
+
+extension PlayerTests {
+    /// The panel for the lyrics stays open while the timing changes, and does what its buttons say.
+    func testLyricsPanel() {
+        for language in ["en", "de"] {
+            let german = language == "de"
+            open("play", more: ["VIEBTUNE_LYRICS": #filePath.replacingOccurrences(of: "ios/UITests/PlayerTests.swift", with: "scripts/dev/neon-tides.lrc")], arguments: ["-AppleLanguages", "(\(language))"])
+            pause(5); at(0.35, 0.868).tap(); pause(1.2)
+            app.buttons["Pause"].firstMatch.tap() // its songs are short
+            app.buttons[german ? "Songtexte" : "Lyrics"].firstMatch.tap(); pause(1.5)
+            app.buttons[german ? "Optionen für Songtexte" : "Lyrics Options"].firstMatch.tap(); pause(1)
+            picture("panel \(language)")
+            let later = app.buttons[german ? "Songtext später" : "Lyrics Later"].firstMatch, earlier = app.buttons[german ? "Songtext früher" : "Lyrics Earlier"].firstMatch
+            let reset = app.buttons[german ? "Timing zurücksetzen" : "Reset Timing"].firstMatch
+            XCTAssert(later.waitForExistence(timeout: 3), "the panel is open")
+            for _ in 0..<5 { later.tap() }
+            earlier.tap(); pause(0.5)
+            XCTAssertEqual(reset.value as? String, "0.4 s", "five later, one earlier"); picture("timing \(language)")
+            later.press(forDuration: 1.5); pause(0.5)
+            print("RESULT held:", reset.value ?? "-")
+            reset.tap(); pause(0.5)
+            XCTAssertEqual(reset.value as? String, "0.0 s", "back to where it was"); XCTAssert(later.exists, "still open")
+            app.buttons[german ? "Zentriert" : "Centered"].firstMatch.tap(); pause(0.8); picture("centered \(language)")
+            app.buttons[german ? "Links" : "Left"].firstMatch.tap(); pause(0.3)
+            at(0.5, 0.75).tap(); pause(0.8); app.buttons["Karaoke"].firstMatch.tap(); pause(1); picture("karaoke \(language)")
+        }
+    }
+}

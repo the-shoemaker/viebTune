@@ -76,8 +76,9 @@ final class LibraryStore {
     var notice: String? { didSet { offer = nil } }
     /// A button on the notice.
     private(set) var offer: Offer?
-    struct Offer { let title: String; let run: @MainActor () -> Void }
-    func tell(_ text: String, offer title: String, _ run: @escaping @MainActor () -> Void) { notice = text; offer = Offer(title: title, run: run) }
+    /// `leads`: the page in the settings it opens.
+    struct Offer { let title: String; var leads: String?; let run: @MainActor () -> Void }
+    func tell(_ text: String, offer title: String, leads: String? = nil, _ run: @escaping @MainActor () -> Void) { notice = text; offer = Offer(title: title, leads: leads, run: run) }
 
     private var token: String?
     private var signIn: Task<Void, Never>?
@@ -112,15 +113,25 @@ final class LibraryStore {
         Downloads.shared.start()
         offlineChanged()
         watchForNews()
+        #if !os(watchOS)
+        SettingsSync.shared.look()
+        #endif
         if isDemo, AppInfo.env["VIEBTUNE_SHOW"]?.hasPrefix("welcome") == true { phase = .signedOut; DevTools.showDemo() }
-        else if isDemo { Task { await openDemo() } }
+        else if isDemo { if starting == nil { starting = Task { await openDemo() } } }
         else if !isSignedIn { phase = .signedOut }
-        else if phase != .ready {
-            Task {
+        // Siri may have woken the app a moment before its window comes.
+        else if phase != .ready, starting == nil {
+            starting = Task {
+                defer { starting = nil }
                 if await restore() { if !offlineMode { await refresh() } } else { await connect() }
             }
         }
     }
+    #if os(watchOS)
+    /// For plex.tv/link.
+    private(set) var signInCode: String?
+    #endif
+    @ObservationIgnored private(set) var starting: Task<Void, Never>?
 
     // MARK: Without a connection
 
@@ -136,7 +147,10 @@ final class LibraryStore {
     func downloadsChanged() { if isOffline { show() } }
 
     private func show() {
-        defer { SongIndex.shared.warmLists() }
+        #if !os(watchOS)
+        // The watch only does this once somebody searches.
+        defer { SongIndex.shared.warmLists(); ViebTuneShortcuts.learn(); WidgetNotes.shared.start() }
+        #endif
         guard isOffline else { artists = all.artists; albums = all.albums; playlists = all.playlists; collections = all.collections; return }
         let downloads = Downloads.shared
         let songs = downloads.tracks
@@ -254,7 +268,12 @@ final class LibraryStore {
                 guard Connection.shared.isOnline, !offlineMode, Platform.isInFront || Player.shared.isPlaying || Downloads.shared.isBusy else { continue }
                 await withTaskGroup(of: Void.self) { group in for id in missing { group.addTask { await self.reach(id) } } }
                 if missing.contains(where: { !unreachable.contains($0) }) { returned() }
+                #if os(watchOS)
+                // Out for a run without a phone: once in a while is enough. Coming back to the app looks at once.
+                pause = min(pause * 1.6, 900)
+                #else
                 pause = min(pause * 1.6, 120)
+                #endif
             }
         }
     }
@@ -360,9 +379,13 @@ final class LibraryStore {
                 let pin = try await PlexAccount.requestPin()
                 #if os(macOS)
                 NSWorkspace.shared.open(pin.url)
-                #else
+                #elseif os(iOS)
                 WebSignIn.shared.open(pin.url)
                 defer { WebSignIn.shared.close() }
+                #else
+                // The watch has no browser: the code is typed in on another device.
+                signInCode = pin.code
+                defer { signInCode = nil }
                 #endif
                 // Plex codes are valid for a while; keep asking until it's approved or cancelled.
                 let deadline = Date().addingTimeInterval(15 * 60)
@@ -370,6 +393,9 @@ final class LibraryStore {
                     try await Task.sleep(for: .seconds(2))
                     if let token = try? await PlexAccount.token(for: pin) {
                         forgetUsers()
+                        #if os(watchOS)
+                        signedInHere = true
+                        #endif
                         self.token = token
                         expired.remove("plex")
                         Keychain.write(token, "plex")
@@ -407,6 +433,9 @@ final class LibraryStore {
     /// Adds a signed-in Jellyfin server; its first music library joins the others.
     func add(_ new: MusicServer) async {
         let before = sources.contains { $0.server == new.id }
+        #if os(watchOS)
+        signedInHere = true
+        #endif
         jellyfin = jellyfin.filter { $0.id != new.id } + [new]
         expired.remove(new.id)
         clients[new.id] = nil
@@ -429,6 +458,72 @@ final class LibraryStore {
             jellyfin.removeAll { $0.id == server.id }
         }
         leave([server.id])
+    }
+
+    // MARK: iPhone and Apple Watch
+
+    #if !os(macOS)
+    /// All it takes to listen like here. The iPhone gives it to the watch that belongs to it, and to nobody else.
+    struct Account: Codable, Equatable {
+        var token: String?, main: String?
+        var plex: [MusicServer], jellyfin: [MusicServer], sources: [Source]
+        /// Where each server answered last.
+        var addresses: [String: String]
+    }
+    var account: Account? {
+        guard isSignedIn, !sources.isEmpty else { return nil }
+        return Account(token: token, main: Self.mainToken, plex: plexServers, jellyfin: jellyfin, sources: sources, addresses: clients.mapValues(\.baseURL))
+    }
+    #endif
+    #if os(watchOS)
+    /// Signed in on the watch itself, perhaps with another account: then it stays that way.
+    private(set) var signedInHere = UserDefaults.standard.bool(forKey: "signedInHere") { didSet { defaults.set(signedInHere, forKey: "signedInHere") } }
+
+    /// The iPhone's servers, libraries and sign-ins become the watch's.
+    func adopt(_ new: Account) async {
+        await starting?.value
+        guard !signedInHere else { return }
+        let old = account
+        func same(_ a: [MusicServer], _ b: [MusicServer]) -> Bool { a.map { $0.id + $0.token } == b.map { $0.id + $0.token } }
+        if let old, client != nil, old.token == new.token, same(old.plex, new.plex), same(old.jellyfin, new.jellyfin), old.sources == new.sources { return }
+        signIn?.cancel()
+        let kept = Set((new.plex + new.jellyfin).map(\.id)), gone = servers.map(\.id).filter { !kept.contains($0) }
+        // Another account or user: what the servers said, and what was rated, belongs to the one before.
+        let isOther = !gone.isEmpty || old != nil && old?.token != new.token
+        if isOther { Player.shared.clear(); AnswerCache.clear(); reset() }
+        jellyfin = new.jellyfin; plexServers = new.plex; token = new.token
+        Keychain.write(new.token, "plex"); Keychain.write(new.main, "plexMain")
+        rememberServers()
+        expired = []
+        for id in gone { clients[id] = nil; libraries[id] = nil; unreachable.remove(id) }
+        if !gone.isEmpty { Downloads.shared.forget(servers: gone) }
+        sources = new.sources
+        for server in servers { if let address = new.addresses[server.id] ?? clients[server.id]?.baseURL { clients[server.id] = server.client(at: address) } }
+        assemble()
+        guard client != nil else { await connect(); return }
+        phase = .ready
+        Player.shared.serverReady()
+        await withTaskGroup(of: Void.self) { group in for id in used { group.addTask { await self.reach(id) } } }
+        reload()
+        if !unreachable.isDisjoint(with: used) { keepTrying() }
+    }
+    #endif
+
+    #if !os(watchOS)
+    /// Servers in use that answer, for SettingsSync. A Jellyfin sign-in belongs to whoever set this up, not to others of the Plex Home.
+    var keepers: [(id: String, library: String, client: any MusicClient)] {
+        guard phase == .ready, !isOffline, !offlineMode else { return [] }
+        let isGuest = defaults.bool(forKey: "listensAsOther")
+        return used.compactMap { id in
+            guard !unreachable.contains(id), !(isGuest && servers.first { $0.id == id }?.kind == .jellyfin), let client = clients[id], let library = sources.first(where: { $0.server == id })?.library.id else { return nil }
+            return (id, library, client)
+        }
+    }
+    #endif
+    /// Whether something is from a server you're signed in to here.
+    func knows(_ id: String) -> Bool {
+        let tags = Set(servers.map { MergedClient.Part.tag($0.id) })
+        return tags.isEmpty || Downloads.parts(id).contains { part in !part.contains("~") || tags.contains(String(part.prefix { $0 != "~" })) }
     }
 
     // MARK: Users of one Plex account
@@ -459,6 +554,11 @@ final class LibraryStore {
                 let new = try await PlexAccount.become(user, pin: pin, token: main)
                 let found = try await PlexAccount.servers(token: new)
                 guard !found.isEmpty else { notice = say("No server is shared with \(user.name)."); return }
+                #if !os(watchOS)
+                let handedOver = await SettingsSync.shared.handOver()
+                #endif
+                if Self.mainToken == nil { defaults.set(plexUser, forKey: "plexMainUser") }
+                defaults.set(user.id != defaults.string(forKey: "plexMainUser"), forKey: "listensAsOther")
                 Keychain.write(main, "plexMain")
                 Keychain.write(new, "plex")
                 self.token = new
@@ -472,12 +572,18 @@ final class LibraryStore {
                 // Answers, ratings and playlists belong to the one before.
                 AnswerCache.clear()
                 SongIndex.shared.clear()
+                #if !os(watchOS)
+                ListMembers.shared.clear()
+                #endif
                 forgetRatings()
                 for id in old { clients[id] = nil; libraries[id] = nil }
                 await withTaskGroup(of: Void.self) { group in for server in found { group.addTask { await self.reach(server.id) } } }
                 let known = Set(servers.map(\.id))
                 sources.removeAll { !known.contains($0.server) }
                 assemble()
+                #if !os(watchOS)
+                SettingsSync.shared.beginAnew(clean: handedOver)
+                #endif
                 guard client != nil, !sources.isEmpty else { await connect(); return }
                 playlistRevision += 1
                 reload()
@@ -488,7 +594,7 @@ final class LibraryStore {
         }
     }
 
-    private func forgetUsers() { Keychain.write(nil, "plexMain"); plexUsers = []; plexUser = nil }
+    private func forgetUsers() { Keychain.write(nil, "plexMain"); defaults.removeObject(forKey: "listensAsOther"); defaults.removeObject(forKey: "plexMainUser"); plexUsers = []; plexUser = nil }
 
     func signOutOfPlex() {
         endPlexSession()
@@ -509,8 +615,14 @@ final class LibraryStore {
 
     /// From the welcome page, where nothing works: start over.
     func signOut() {
+        #if os(watchOS)
+        // The iPhone's sign-in goes on there.
+        if signedInHere { endPlexSession(); for server in jellyfin { Task { await JellyfinAccount.signOut(server) } } }
+        signedInHere = false
+        #else
         endPlexSession()
         for server in jellyfin { Task { await JellyfinAccount.signOut(server) } }
+        #endif
         let gone = servers.map(\.id)
         jellyfin = []
         forgetUsers()
@@ -522,7 +634,11 @@ final class LibraryStore {
     private func leave(_ ids: [String]) {
         Player.shared.clear()
         Downloads.shared.forget(servers: ids)
+        #if !os(watchOS)
+        if !isSignedIn, !isDemo { SettingsSync.shared.signedOut() }
+        #endif
         SidebarLayout.shared.forget(servers: ids, all: !isSignedIn)
+        SmartLists.shared.forget(servers: ids, all: !isSignedIn); PlaylistFolders.shared.forget(servers: ids, all: !isSignedIn)
         for id in ids { clients[id] = nil; libraries[id] = nil; unreachable.remove(id); expired.remove(id) }
         // Nobody is signed in any more: nothing of theirs stays behind.
         if !isSignedIn, !isDemo { PlayHistory.shared.forget(); unsent = [:]; ImageLoader.shared.forget(); AudioCache.clear(); plexUser = nil }
@@ -531,6 +647,9 @@ final class LibraryStore {
         sources = left
         AnswerCache.clear()
         SongIndex.shared.clear()
+        #if !os(watchOS)
+        ListMembers.shared.clear()
+        #endif
         reset()
         assemble()
         if client != nil { reload() } else if isSignedIn { Task { await connect() } } else { phase = .signedOut }
@@ -681,7 +800,7 @@ final class LibraryStore {
             async let albums = client.albums(library.id)
             async let playlists = client.playlists(library.id)
             do {
-                let (a, b, c) = try await (artists, albums, playlists)
+                let (a, b, lists) = try await (artists, albums, playlists), c = SmartLists.shared.marked(lists)
                 guard self.library == library else { return }
                 let old = all
                 listsOf = library.id
@@ -698,13 +817,18 @@ final class LibraryStore {
                 guard self.library == library else { return }
                 // Never none at all: the page would wait for them forever.
                 if found != all.collections { all.collections = found ?? all.collections ?? [] }
+                #if !os(watchOS)
+                ListMembers.shared.refresh()
+                #endif
                 if let songs, songs != ratedSongs { ratedSongs = songs }
                 if songs != nil { settleRatings(since: began) }
                 saveSnapshot()
                 if isSilent, !isOffline { Task { await self.reconnect(); self.keepTrying() } }
                 if old.playlists != c { Downloads.shared.playlistsChanged(old.playlists ?? [], c) }
                 Downloads.shared.lookForNews()
+                #if !os(watchOS)
                 SongIndex.shared.prepare(client, library: library.id, key: sources.map { $0.server + "/" + $0.library.id }.sorted().joined(separator: ",") + "|\(b.count)-\(b.compactMap(\.addedAt).max() ?? 0)")
+                #endif
             } catch {
                 guard self.library == library else { return }
                 if quietly { return }
@@ -721,7 +845,7 @@ final class LibraryStore {
     var canEdit: Bool { !isOffline && client != nil }
 
     @discardableResult
-    private func change(_ work: @escaping (any MusicClient) async throws -> Void, done: String? = nil, then: @escaping @MainActor () -> Void = {}) -> Task<Bool, Never> {
+    func change(_ work: @escaping (any MusicClient) async throws -> Void, done: String? = nil, then: @escaping @MainActor () -> Void = {}) -> Task<Bool, Never> {
         guard let client else { return Task { false } }
         guard canEdit else { notice = say("You’re offline. This can be changed once your server is back."); return Task { false } }
         return Task {
@@ -738,6 +862,9 @@ final class LibraryStore {
                 if let fresh { take(fresh) }
                 if let collections, collections != all.collections { all.collections = collections }
                 saveSnapshot()
+                #if !os(watchOS)
+                ListMembers.shared.refresh()
+                #endif
             }
             playlistRevision += 1
             if worked { then() }
@@ -745,18 +872,27 @@ final class LibraryStore {
         }
     }
 
-    private func take(_ fresh: [Item]) {
-        let old = all.playlists ?? []
+    /// The app changed what's in some of them by itself.
+    func listsChanged() {
+        guard let client, let library else { return }
+        Task {
+            if let fresh = try? await client.playlists(library.id), self.library == library { take(fresh); saveSnapshot() }
+            playlistRevision += 1
+        }
+    }
+
+    private func take(_ answer: [Item]) {
+        let old = all.playlists ?? [], fresh = SmartLists.shared.marked(answer)
         guard fresh != old else { return }
         all.playlists = fresh
         Downloads.shared.playlistsChanged(old, fresh)
     }
 
     /// Names never start or end with a space, and there's always something left of them.
-    static func name(_ typed: String) -> String? { let name = typed.trimmingCharacters(in: .whitespacesAndNewlines); return name.isEmpty ? nil : name }
+    nonisolated static func name(_ typed: String) -> String? { let name = typed.trimmingCharacters(in: .whitespacesAndNewlines); return name.isEmpty ? nil : name }
 
     /// `home`: the server it goes to, if there's a choice. An empty one opens right away, to be filled.
-    func createPlaylist(_ title: String, tracks: [Item] = [], on home: String? = nil) {
+    func createPlaylist(_ title: String, tracks: [Item] = [], on home: String? = nil, in folder: String? = nil) {
         guard let library, let title = Self.name(title) else { return }
         var made: String?
         let before = Set((all.playlists ?? []).map(\.ratingKey))
@@ -764,6 +900,7 @@ final class LibraryStore {
             // Not every server says which one it made. Then it's the new one of that name.
             guard let id = made ?? self.all.playlists?.first(where: { !before.contains($0.ratingKey) && $0.title == title })?.ratingKey else { return }
             self.used(id)
+            if let folder { PlaylistFolders.shared.put(id, in: folder) }
             if tracks.isEmpty { return Navigator.shared.show(playlist: id) }
             self.tell(say("Created “\(title)” with \(songs(tracks.count))"), offer: say("Open")) { Navigator.shared.show(playlist: id) }
         }
@@ -771,12 +908,12 @@ final class LibraryStore {
 
     /// Playlists you added something to last, newest first.
     private(set) var recentPlaylists = UserDefaults.standard.stringArray(forKey: "recentPlaylists") ?? []
-    private func used(_ id: String) {
+    func used(_ id: String) {
         recentPlaylists = Array(([id] + recentPlaylists.filter { $0 != id }).prefix(12))
         defaults.set(recentPlaylists, forKey: "recentPlaylists")
     }
 
-    /// Asks first if some of them are in it already.
+    /// What's in it already isn't added a second time, unless you say so.
     func add(_ tracks: [Item], to playlist: Item) {
         guard !tracks.isEmpty else { return }
         guard canEdit, let client else { notice = say("You’re offline. This can be changed once your server is back."); return }
@@ -784,14 +921,22 @@ final class LibraryStore {
             let there = Set(((try? await client.tracks(ofPlaylist: playlist.ratingKey)) ?? []).map(\.ratingKey))
             let new = tracks.filter { !there.contains($0.ratingKey) }
             guard new.count < tracks.count else { put(tracks, in: playlist); return }
-            let twice = tracks.count - new.count
-            let title: String = if tracks.count == 1 { say("“\(tracks[0].title)” is already in “\(playlist.title)”") }
-                else if new.isEmpty { say("All of these songs are already in “\(playlist.title)”") }
-                else { twice == 1 ? say("One song is already in “\(playlist.title)”") : say("\(twice) songs are already in “\(playlist.title)”") }
-            var question = Question(title: title, message: twice == 1 ? say("Adding it again puts it in the playlist twice.") : say("Adding them again puts them in the playlist twice."),
-                                    verb: tracks.count == 1 ? say("Add Again") : say("Add All \(tracks.count)"), isHarmless: true) { self.put(tracks, in: playlist) }
-            if !new.isEmpty { question.other = (say("Add \(new.count) New"), { self.put(new, in: playlist) }) }
-            Navigator.shared.prompt = .ask(question)
+            #if os(watchOS)
+            if new.isEmpty { notice = say("“\(tracks[0].title)” is already in “\(playlist.title)”") } else { put(new, in: playlist) }
+            #else
+            guard new.isEmpty else {
+                let twice = tracks.filter { there.contains($0.ratingKey) }
+                used(playlist.ratingKey)
+                change({ try await $0.add(new.map(\.ratingKey), toPlaylist: playlist.ratingKey) }) {
+                    self.tell(twice.count == 1 ? say("Added \(new.count) to “\(playlist.title)”, one was already in it") : say("Added \(new.count) to “\(playlist.title)”, \(twice.count) were already in it"), offer: say("Add Again")) { self.put(twice, in: playlist) }
+                }
+                return
+            }
+            // A whole album goes by its name.
+            let first = tracks[0], album = tracks.count > 1 && tracks.allSatisfy { $0.parentRatingKey == first.parentRatingKey } ? albums?.first { $0.ratingKey == first.parentRatingKey && ($0.count ?? 0) <= tracks.count } : nil
+            Haptics.tick()
+            tell(tracks.count == 1 || album != nil ? say("“\(album?.title ?? first.title)” is already in “\(playlist.title)”") : say("All of these songs are already in “\(playlist.title)”"), offer: say("Add Again")) { self.put(tracks, in: playlist) }
+            #endif
         }
     }
     /// Without asking.
@@ -842,16 +987,128 @@ final class LibraryStore {
     }
 
     /// Everything that was changed in the editor, at once. True if it all arrived.
-    func edit(_ playlist: Item, title: String, from old: [Item], to new: [Item], picture: Data? = nil) async -> Bool {
-        let changes = PlaylistChanges(from: old, to: new), title = Self.name(title) ?? playlist.title
-        guard !changes.isEmpty || title != playlist.title || picture != nil else { return true }
+    func edit(_ playlist: Item, title: String, text: String? = nil, from old: [Item], to new: [Item], picture: PictureChange = .none) async -> Bool {
+        let changes = PlaylistChanges(from: old, to: new)
+        guard !changes.isEmpty || isNew(playlist, title, text, picture) else { return true }
+        if !changes.moves.isEmpty { ListOrder.own(playlist) }
         return await change({ client in
-            if title != playlist.title { try await client.rename(playlist, to: title) }
+            try await Self.dress(playlist, title, text, picture, client)
+            if playlist.kind == .collection {
+                for item in changes.removed { try await client.remove(item, fromCollection: playlist.ratingKey) }
+                for move in changes.moves { try await client.move(move.track, after: move.after, inCollection: playlist.ratingKey) }
+                return
+            }
             if !changes.removed.isEmpty { try await client.remove(changes.removed, fromPlaylist: playlist.ratingKey) }
             for move in changes.moves { try await client.move(move.track, after: move.after, to: move.index, inPlaylist: playlist.ratingKey) }
-            if let picture { try await client.setPicture(picture, of: playlist) }
         }).value
     }
+    enum PictureChange: Equatable { case none, new(Data), automatic }
+    private func isNew(_ list: Item, _ title: String, _ text: String?, _ picture: PictureChange) -> Bool {
+        (Self.name(title) ?? list.title) != list.title || text.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) != list.summary ?? "" } == true || picture != .none
+    }
+    /// Name, description and picture.
+    nonisolated private static func dress(_ list: Item, _ title: String, _ text: String?, _ picture: PictureChange, _ client: any MusicClient) async throws {
+        if let title = name(title), title != list.title { try await client.rename(list, to: title) }
+        if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), text != list.summary ?? "" { try await client.describe(list, as: text) }
+        switch picture {
+        case .none: break
+        case .new(let jpeg): try await client.setPicture(jpeg, of: list)
+        case .automatic: try await client.removePicture(of: list)
+        }
+    }
+
+    #if !os(watchOS)
+    // MARK: Playlists that fill themselves
+
+    /// A new one, or other rules for one that's there. `home`: the library its songs come from.
+    func saveSmart(_ list: Item?, title: String, text: String, rules: SmartRules?, picture: PictureChange, home: String?, folder: String? = nil) async -> Bool {
+        guard let library, let name = Self.name(title) else { return false }
+        var made: String?
+        let known = Set((all.playlists ?? []).map(\.ratingKey)), smart = SmartLists.shared
+        return await change({ client in
+            var target = list
+            if let list {
+                if let rules {
+                    if smart.kept[list.ratingKey] != nil { smart.set(rules, for: list.ratingKey); try await smart.fill(list.ratingKey) }
+                    else { try await client.setRules(rules, of: list) }
+                }
+            } else if let rules {
+                do { made = try await client.createSmart(name, rules, library: home ?? library.id) } catch is SmartRules.NotHere {
+                    // An ordinary one, which the app looks after.
+                    let place = home?.split(separator: "/").first.map(String.init)
+                    let songs = await rules.pick(from: SmartLists.songs(for: place.map { $0 + "~" }))
+                    made = try await client.createPlaylist(name, tracks: songs.map(\.ratingKey), library: place ?? library.id)
+                    if let made { smart.set(rules, for: made) }
+                }
+                let lists = try await client.playlists(library.id)
+                target = lists.first { $0.ratingKey == made } ?? lists.first { !known.contains($0.ratingKey) && $0.title == name }
+                made = target?.ratingKey
+            }
+            if let target { try await Self.dress(target, title, text, picture, client) }
+        }) {
+            guard list == nil, let made else { return }
+            if let folder { PlaylistFolders.shared.put(made, in: folder) }
+            Navigator.shared.show(playlist: made)
+        }.value
+    }
+
+    // MARK: Whole playlists
+
+    /// The same again under another name. A smart one keeps its rules.
+    func duplicate(_ list: Item) {
+        guard let library else { return }
+        let title = say("\(list.title) Copy"), smart = SmartLists.shared
+        var made: String?
+        change({ client in
+            if list.smart, smart.kept[list.ratingKey] == nil, let rules = try await client.rules(of: list), let home = client.smartHomes.first(where: { $0.id.hasPrefix(String(list.ratingKey.prefix { $0 != "~" }) + "/") }) ?? client.smartHomes.first {
+                made = try await client.createSmart(title, rules, library: home.id)
+            } else {
+                let songs = try await client.tracks(ofPlaylist: list.ratingKey)
+                made = try await client.createPlaylist(title, tracks: songs.map(\.ratingKey), library: String(list.ratingKey.prefix { $0 != "~" }))
+                if let made, let rules = smart.kept[list.ratingKey] { smart.set(rules, for: made) }
+            }
+            if let made, let text = list.summary, let new = try await client.playlists(library.id).first(where: { $0.ratingKey == made }) { try await client.describe(new, as: text) }
+        }) {
+            guard let made else { return }
+            if let folder = PlaylistFolders.shared.home(of: list.ratingKey) { PlaylistFolders.shared.put(made, in: folder.id, at: folder.lists.firstIndex(of: list.ratingKey).map { $0 + 1 }) }
+            self.tell(say("Created “\(title)”"), offer: say("Open")) { Navigator.shared.show(playlist: made) }
+        }
+    }
+
+    /// Everything from the others goes to the end of the first, or all of it into a new one. `once`: a song that's in several comes only once.
+    func merge(_ others: [Item], into list: Item, as title: String?, once: Bool, deleting: Bool) {
+        guard let library else { return }
+        change({ client in
+            let mine = try await client.tracks(ofPlaylist: list.ratingKey)
+            var seen = Set(mine.map(\.ratingKey)), new: [Item] = []
+            for other in others { new += try await client.tracks(ofPlaylist: other.ratingKey).filter { !once || seen.insert($0.ratingKey).inserted } }
+            if let title {
+                var first = Set<String>()
+                let all = (mine + new).filter { !once || first.insert($0.ratingKey).inserted }
+                try await client.createPlaylist(title, tracks: all.map(\.ratingKey), library: String(list.ratingKey.prefix { $0 != "~" }).isEmpty ? library.id : String(list.ratingKey.prefix { $0 != "~" }))
+            } else if !new.isEmpty { try await client.add(new.map(\.ratingKey), toPlaylist: list.ratingKey) }
+            if deleting { for other in others { try await client.delete(other); await MainActor.run { Navigator.shared.leave(.playlist(id: other.ratingKey)) } } }
+        }, done: title.map { say("Created “\($0)”") } ?? say("“\(list.title)” now has them all")) {
+            if deleting { for other in others { SmartLists.shared.set(nil, for: other.ratingKey); PlaylistFolders.shared.put(other.ratingKey, in: nil); SidebarLayout.shared.pin(other, false); self.recentPlaylists.removeAll { $0 == other.ratingKey } } }
+        }
+    }
+
+    /// Another order for the same songs, with a way back.
+    @discardableResult func arrange(_ list: Item, as wanted: [Item], told: String?) -> Task<Bool, Never> {
+        var before: [Item] = []
+        ListOrder.own(list)
+        return change({ client in
+            before = list.kind == .collection ? try await client.collectionItems(list.ratingKey) : try await AnswerCache.$fresh.withValue(true) { try await client.tracks(ofPlaylist: list.ratingKey) }
+            // Only what's in it now: somebody may have changed it meanwhile.
+            let there = Set(before.map(\.id)), asked = wanted.filter { there.contains($0.id) }, listed = Set(asked.map(\.id))
+            for move in PlaylistChanges(from: before, to: asked + before.filter { !listed.contains($0.id) }).moves {
+                if list.kind == .collection { try await client.move(move.track, after: move.after, inCollection: list.ratingKey) }
+                else { try await client.move(move.track, after: move.after, to: move.index, inPlaylist: list.ratingKey) }
+            }
+        }) { if let told { self.tell(told, offer: say("Undo")) { self.arrange(list, as: before, told: nil) } } }
+    }
+
+    #endif
 
     func rename(_ list: Item, to title: String) { if let title = Self.name(title), title != list.title { change({ try await $0.rename(list, to: title) }) } }
     func delete(_ list: Item) {
@@ -862,6 +1119,7 @@ final class LibraryStore {
         }, done: say("Deleted “\(list.title)”")) {
             if list.kind == .playlist, Downloads.shared.state(of: list) != .none { Downloads.shared.remove(list) }
             self.recentPlaylists.removeAll { $0 == list.ratingKey }
+            SmartLists.shared.set(nil, for: list.ratingKey); PlaylistFolders.shared.put(list.ratingKey, in: nil)
             SidebarLayout.shared.pin(list, false)
         }
     }
@@ -870,7 +1128,17 @@ final class LibraryStore {
         guard let library, let title = Self.name(title) else { return }
         change({ try await $0.createCollection(title, with: item, library: library.id) }, done: say("Created “\(title)”"))
     }
-    func add(_ item: Item, toCollection collection: Item) { change({ try await $0.add(item, toCollection: collection.ratingKey) }, done: say("Added “\(item.title)” to “\(collection.title)”")) }
+    func add(_ item: Item, toCollection collection: Item) {
+        guard canEdit, let client else { notice = say("You’re offline. This can be changed once your server is back."); return }
+        Task {
+            let mine = Set(Downloads.parts(item.ratingKey)), there = (try? await client.collectionItems(collection.ratingKey)) ?? []
+            if there.contains(where: { !mine.isDisjoint(with: Downloads.parts($0.ratingKey)) }) {
+                Haptics.tick()
+                return tell(say("“\(item.title)” is already in “\(collection.title)”"), offer: say("Remove")) { self.remove(item, fromCollection: collection) }
+            }
+            change({ try await $0.add(item, toCollection: collection.ratingKey) }, done: say("Added “\(item.title)” to “\(collection.title)”"))
+        }
+    }
     func remove(_ item: Item, fromCollection collection: Item) { change({ try await $0.remove(item, fromCollection: collection.ratingKey) }, done: say("Removed from “\(collection.title)”")) }
 
     func stars(_ item: Item) -> Double { ratings[item.ratingKey] ?? (item.kind == .track ? songRatings[item.ratingKey] : nil) ?? item.stars }

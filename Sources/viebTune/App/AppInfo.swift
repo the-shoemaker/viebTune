@@ -4,7 +4,12 @@ enum AppInfo {
     static let name = "viebTune"
     /// Switches for development and the pretend servers. Only in builds made for that (DEV), never in one that's given to anybody.
     static let env: [String: String] = {
-        #if DEV
+        #if DEV && os(iOS)
+        // Woken by a widget, without the test that gave it its switches: the same ones as last time, but nothing to do.
+        let now = ProcessInfo.processInfo.environment, key = "lastSwitches"
+        if now["VIEBTUNE_SERVER"] != nil { UserDefaults.standard.set(now.filter { $0.key.hasPrefix("VIEBTUNE_") && $0.key != "VIEBTUNE_SHOW" }, forKey: key); return now }
+        return now.merging(UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]) { a, _ in a }
+        #elseif DEV
         ProcessInfo.processInfo.environment
         #else
         [:]

@@ -120,12 +120,12 @@ extension DevTools {
         check("one song added", await until { said("Added to “Evening”") }, store.notice ?? "-")
         check("last used comes first", store.recentPlaylists.first == list("Evening")?.ratingKey)
         store.add([more[0]], to: list("Evening")!)
-        check("asks before adding twice", await until { if case .ask(let q)? = Navigator.shared.prompt { q.title.contains("already in") && q.other == nil } else { false } })
-        Navigator.shared.prompt = nil
+        check("says that it's in it already", await until { said("already in “Evening”") && store.offer != nil }, store.notice ?? "-")
+        check("the menus know as well", await until { ListMembers.shared.share(of: [more[0]], in: list("Evening")!) == .all && ListMembers.shared.share(of: [more[1]], in: list("Evening")!) == .none })
+        check("and that the album is partly in it", ListMembers.shared.share(of: [albums[3]], in: list("Evening")!) == .some)
+        store.notice = nil
         store.add([more[0], more[1]], to: list("Evening")!)
-        _ = await until { Navigator.shared.prompt != nil }
-        if case .ask(let q)? = Navigator.shared.prompt { q.other?.run() }
-        Navigator.shared.prompt = nil
+        check("says how many were in it", await until { said("Added 1 to “Evening”, one was") }, store.notice ?? "-")
         check("adds only the new one", await until { list("Evening")?.count == 2 }, "\(list("Evening")?.count ?? -1)")
         let many = await many(client, albums)
         if many.count > 100 {
@@ -171,6 +171,10 @@ extension DevTools {
         if let set = store.collections?.first(where: { $0.title == "Rainy Days" }) {
             store.add(albums[4], toCollection: set)
             check("album added to it", await until { said("Added “") })
+            store.notice = nil
+            store.add(albums[4], toCollection: set)
+            check("not twice", await until { said("already in “Rainy Days”") && store.offer != nil }, store.notice ?? "-")
+            check("its menu knows", await until { ListMembers.shared.share(of: [albums[4]], in: set) == .all && ListMembers.shared.share(of: [albums[5]], in: set) == .none })
             check("both in it", (try? await client.collectionItems(set.ratingKey))?.count == 2)
             store.rename(set, to: "Sunny Days")
             check("collection renamed", await until { store.collections?.contains { $0.title == "Sunny Days" } == true }, store.notice ?? "")

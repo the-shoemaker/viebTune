@@ -22,6 +22,7 @@ struct ServersPage: View {
                 PartAction("Reload Library", "Reload") { Haptics.drop(); Task { await store.loadAgain() } }.spot("Reload Library")
                 if store.hasPlex { PartAction("Sign Out of Plex", "Sign Out…", destroys: true) { leavesPlex = true }.spot("Sign Out of Plex") }
             }
+            DevicesCard()
         }
         .task { await store.lookAround() }
         .task { await store.loadUsers() }
@@ -56,6 +57,61 @@ struct ServersPage: View {
             if libraries.isEmpty { Text("No music here.").foregroundStyle(.secondary) }
         }
         if server.kind == .jellyfin { PartAction("Sign Out of This Server", "Sign Out…", destroys: true) { leaving = server }.spot("signout/" + server.id) }
+    }
+}
+
+/// The same settings and folders on all devices.
+private struct DevicesCard: View {
+    private var sync: SettingsSync { .shared }
+    @State private var showsList = AppInfo.isDemo && UserDefaults.standard.bool(forKey: "opensLists")
+
+    var body: some View {
+        PartCard("Your Devices", note: LibraryStore.shared.servers.contains { $0.kind == .plex }
+            ? "Turn it on on each device. Everything is kept on your own server, on Plex as a private playlist called “viebTune Settings”."
+            : "Turn it on on each device. Everything is kept on your own server.") {
+            Switch("Sync Settings and Folders", isOn: Binding(get: { sync.isOn }, set: { on in withAnimation(.smooth(duration: 0.32)) { sync.isOn = on } })).spot("Sync Settings and Folders")
+            if sync.isOn {
+                LabeledContent("Last Synced") {
+                    switch sync.state {
+                    case .off, .working: ProgressView().controlSize(.small)
+                    case .done(let at): Text(PartDate.recent(at)).monospacedDigit()
+                    case .failed(let why): Text(why).multilineTextAlignment(.trailing)
+                    }
+                }
+            }
+            Button { Haptics.tap(); withAnimation(.smooth(duration: 0.32)) { showsList.toggle() } } label: {
+                HStack {
+                    Text("What’s Synced")
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.scaled(size: Platform.isTouch ? 13 : 11, weight: .semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(showsList ? 90 : 0))
+                }
+            }
+            .buttonStyle(PartRowButtonStyle())
+            .accessibilityValue(showsList ? Text("Open") : Text("Closed"))
+            .spot("What’s Synced")
+            if showsList {
+                HStack(alignment: .top, spacing: Platform.isTouch ? 14 : 28) {
+                    column("On All Devices", [("folder", "Playlist folders"), ("gearshape", "Rules of smart playlists"), ("pin", "Pins"), ("house", "Home and sidebar"), ("line.3.horizontal.decrease", "Saved filters"), ("play.circle", "Playback and Autoplay"), ("quote.bubble", "Lyrics"), ("ear", "Mono"), ("slider.vertical.3", "Saved equalizer presets"), ("square.grid.2x2", "What pages show"), ("paintpalette", "Accent color")])
+                    column("On Each Device", [("circle.lefthalf.filled", "Light or dark"), ("textformat.size", "Sizes"), ("list.bullet", "List or covers"), ("headphones", "The equalizer’s sound"), ("waveform", "Quality"), ("arrow.down.circle", "Downloads"), ("music.microphone", "Karaoke")])
+                }
+                .padding(.vertical, 5)
+                .transition(.opacity)
+            }
+        }
+        .task { sync.look() }
+    }
+
+    private func column(_ title: LocalizedStringKey, _ list: [(symbol: String, name: LocalizedStringResource)]) -> some View {
+        VStack(alignment: .leading, spacing: Platform.isTouch ? 10 : 8) {
+            Text(title).font(.scaled(size: rowFont - 1.5, weight: .semibold)).foregroundStyle(.secondary)
+            ForEach(list, id: \.symbol) { one in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: one.symbol).font(.scaled(size: rowFont - 2)).foregroundStyle(.secondary).frame(width: 18).accessibilityHidden(true)
+                    Text(one.name).font(.scaled(size: rowFont - 1)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 
@@ -227,6 +283,7 @@ struct PlaybackPage: View {
     @AppStorage("autoplayAfterAlbum") private var afterAlbum = Autoplay.AfterAlbum.next
     @AppStorage("autoplayPortion") private var portion = Autoplay.Portion.songs
     @AppStorage("autoplayCounts") private var autoplayCounts = true
+    @AppStorage(PlaylistSuggestions.key) private var suggests = true
     @AppStorage("lockFavorite") private var lockFavorite = false
     @AppStorage("evenVolume") private var evenVolume = true
     @AppStorage("pressedAgain") private var again = Player.Again.restart
@@ -256,6 +313,9 @@ struct PlaybackPage: View {
                         .onChange(of: portion) { player.autoplaySettingChanged() }.spot("Add Similar Music As")
                     Switch("Add to Recently Played", isOn: $autoplayCounts).spot("Add to Recently Played")
                 }
+            }
+            PartCard(note: "Songs from your library that would go with a playlist, on a ground of their own below it. Only what you add gets into the playlist.") {
+                Switch("Suggestions Below Playlists", isOn: $suggests).spot("Suggestions Below Playlists")
             }
             PartCard {
                 skip("Skip Back Button", \.skipBack).spot("Skip Back Button")

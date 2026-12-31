@@ -42,6 +42,14 @@ struct Sorting: RawRepresentable, Hashable {
     }
 }
 
+/// Every playlist and collection keeps the order you look at it in. One you haven't touched yet starts the way you last chose before each had its own.
+@MainActor enum ListOrder {
+    static func key(_ kind: Item.Kind, _ id: String) -> String { "sort.\(kind == .collection ? "collection" : "playlist").\(id)" }
+    static func start(_ kind: Item.Kind) -> Sorting { UserDefaults.standard.string(forKey: kind == .collection ? "sort.collection" : "sort.playlist").flatMap(Sorting.init) ?? Sorting(kind == .collection ? .title : .own) }
+    /// Somebody put it in an order by hand: that's the one to see.
+    static func own(_ list: Item) { UserDefaults.standard.set(Sorting(.own).rawValue, forKey: key(list.kind, list.ratingKey)) }
+}
+
 extension SortOrder {
     /// Short, as the direction is told apart.
     var name: String {

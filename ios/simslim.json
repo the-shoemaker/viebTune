@@ -1,1 +1,1 @@
-{ "name": "viebtune", "except": ["search", "photos", "web"] }
+{ "name": "viebtune", "except": ["search", "photos", "web", "widgets"], "keep": ["com.apple.linkd", "com.apple.siriactionsd"] }

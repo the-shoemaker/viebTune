@@ -57,6 +57,8 @@ enum Route: Hashable {
     case artist(id: String, name: String)
     case album(id: String)
     case playlist(id: String)
+    /// Playlists you've put together under a name.
+    case playlistFolder(id: String)
     case collection(Item)
     /// Covers from a shelf or an artist page, on a page of their own.
     case covers(title: String, items: [Item], sort: SortOrder)
@@ -185,6 +187,8 @@ final class Navigator {
     }
     /// Counts up when the search field should get the keyboard, the one for everything or the one of the page.
     private(set) var searchCalls = 0
+    /// A widget wants the list of speakers. Whichever button has it takes this back and opens it.
+    var asksForSpeaker = false
     private(set) var findCalls = 0
     func callSearch() { searchCalls += 1; calledAt = Date() }
     /// The page with the field may only come into being because of the call.
@@ -246,13 +250,18 @@ final class Navigator {
 
     enum Prompt: Identifiable {
         /// With these songs in it, on one of the servers if that was chosen.
-        case newPlaylist([Item], on: String? = nil), newCollection(Item), rename(Item), delete(Item)
+        /// Or in a folder, with a name to begin with.
+        case newPlaylist([Item], on: String? = nil, name: String = "", folder: String? = nil), newCollection(Item), rename(Item), delete(Item)
+        /// With this playlist in it.
+        case newFolder(Item?), renameFolder(PlaylistFolders.Folder)
         /// Anything else that can't be taken back.
         case ask(Question)
         var id: String {
             switch self {
             case .newPlaylist: "new"
             case .newCollection: "newCollection"
+            case .newFolder: "newFolder"
+            case .renameFolder(let f): "renameFolder" + f.id
             case .rename(let p): "rename" + p.id
             case .delete(let p): "delete" + p.id
             case .ask(let q): "ask" + q.title
@@ -327,7 +336,7 @@ final class Navigator {
     /// One that was just made. On the Mac it's chosen in the sidebar, if that has it.
     func show(playlist id: String) {
         #if os(macOS)
-        if SidebarLayout.shared.shown(.playlists).contains(where: { $0.route == .playlist(id: id) }) { return choose(.playlist(id: id)) }
+        if SidebarLayout.shared.rows(.playlists).contains(where: { $0.entry.route == .playlist(id: id) }) { return choose(.playlist(id: id)) }
         #endif
         open(.playlist(id: id))
     }
@@ -376,6 +385,12 @@ final class Navigator {
         withAnimation(Self.panelMotion.delay(on ? 0.06 : 0.035), completionCriteria: .logicallyComplete) { stage = on; change() } completion: { [weak self] in
             guard let self, flights == mine else { return }
             withTransaction(now) { self.flight = nil }
+        }
+        // The cover waits for the end of this, so it has to come. A movement nobody sees may never say that it's done.
+        Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            guard flights == mine, flight != nil else { return }
+            withTransaction(now) { flight = nil }
         }
     }
     #else

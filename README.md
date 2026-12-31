@@ -67,7 +67,9 @@ When the queue runs out, Autoplay continues with the artist's next album or with
 
 - Drag songs into the queue, onto playlists and up and down in both.
 - Select several songs at once, to queue them, download them or put them in a playlist.
-- Give a playlist a picture of your own.
+- Put playlists into folders, and give them a picture and a description of your own.
+- Make smart playlists that fill themselves by your rules, like rock from the nineties that you haven't played in a year. Any filter or search can become a playlist too.
+- See in the menu which playlists and collections an album or song is in already.
 - Pin albums, artists, songs and collections to the sidebar, and get to them with ⌘1 to ⌘9.
 - Choose the shelves on Home yourself: what's in them, how it's sorted and how many covers they show.
 - Rate songs and albums with stars. The rating is saved on your server.
@@ -77,9 +79,19 @@ When the queue runs out, Autoplay continues with the artist's next album or with
 
 Switch on the small player in the menu bar if you want to close the window. It has the cover, the timeline, the volume and what comes next. It's off until you turn it on under Settings › General.
 
+### The same on all your devices
+
+Turn on Sync Settings and Folders on each device. Playlist folders, pins, Home, the sidebar, saved filters and most settings are the same everywhere then. All of it is kept on your own Plex or Jellyfin server.
+
+### Widgets, Siri and Shortcuts
+
+Put what's playing, covers from your library or a single album on the desktop. A press plays it without opening the app. In the Shortcuts app, viebTune can play music, fill the queue, start a radio or set the sleep timer.
+
 ### Take it with you
 
 Download albums, artists or whole playlists. When a playlist changes, new songs are fetched and old ones leave. Large files can be made smaller on the way.
+
+Export your whole library into one file, with playlists, collections, ratings and settings, and import it somewhere else. Playlists from other apps come in as M3U, CSV, XSPF or Apple Music's XML file.
 
 ### Use several servers at once
 
@@ -102,12 +114,15 @@ viebTune decodes the files itself with FFmpeg, so it plays FLAC, ALAC, MP3, AAC,
 
 Song Info, in the menu of every song, shows the format and quality of the file, how it's streamed and where else you have it.
 
+On the Mac, choose a speaker just for viebTune by pressing the volume button. The rest of the Mac stays where it is.
+
 There's also an equalizer, and a mono switch for single songs or everything.
 
 ## Known limits
 
-- No CarPlay, no Apple Watch app, and no casting to Sonos or Chromecast. AirPlay works.
-- Smart playlists can be played and renamed, but you create them in Plex.
+- No CarPlay, and no casting to Sonos or Chromecast. AirPlay works.
+- Plex has no place for an app's settings. With the sync on, other Plex apps show a playlist called "viebTune Settings". Leave it there, it's what your devices read.
+- The iPhone hands its servers and pins to the Apple Watch. The other synced settings and playlist folders aren't on the watch.
 - Similar music in Autoplay is best on a Plex server that has analysed your library.
 - Lyrics come from community databases. Rare songs may have none.
 
@@ -120,6 +135,7 @@ Needs Xcode 26 or later. The first build also compiles FFmpeg. Build files go to
 
     brew install xcodegen
     scripts/build-ios.sh               # iPhone simulator
+    scripts/build-ios.sh --watch       # the Apple Watch app alone, for its simulator
     scripts/build-ios.sh --install     # a connected iPhone, signed with your Apple Development certificate
     scripts/build-ios.sh --archive     # for the App Store: without requests (Lidarr) and NetEase, lyrics only after asking
 

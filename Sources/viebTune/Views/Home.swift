@@ -4,8 +4,10 @@ import SwiftUI
 struct HomeShelf: Codable, Hashable, Identifiable {
     enum Content: String, Codable, CaseIterable, Identifiable {
         case albums, artists, playlists, songs
+        /// Whatever you pinned, of all kinds.
+        case pins
         var id: String { rawValue }
-        var title: String { switch self { case .albums: say("Albums"); case .artists: say("Artists"); case .playlists: say("Playlists"); case .songs: say("Songs") } }
+        var title: String { switch self { case .albums: say("Albums"); case .artists: say("Artists"); case .playlists: say("Playlists"); case .songs: say("Songs"); case .pins: say("Pinned") } }
         var kind: Item.Kind { self == .albums ? .album : self == .artists ? .artist : self == .songs ? .track : .playlist }
         var orders: [SortOrder] {
             switch self {
@@ -13,9 +15,10 @@ struct HomeShelf: Codable, Hashable, Identifiable {
             case .artists: [.played, .added, .plays, .rating, .title, .random]
             case .playlists: [.played, .added, .title, .random]
             case .songs: [.own, .plays, .played, .added, .rating, .title, .random]
+            case .pins: [.own]
             }
         }
-        var displays: [Shelf.Display] { Shelf.Display.allCases.filter { $0 != .feature || self == .songs } }
+        var displays: [Shelf.Display] { self == .pins ? [.cards, .row, .grid] : Shelf.Display.allCases.filter { $0 != .feature || self == .songs } }
     }
     enum Origin: Codable, Hashable {
         case everything, genre(String), collection(id: String, title: String)
@@ -71,6 +74,7 @@ struct HomeShelf: Codable, Hashable, Identifiable {
         if let title = origin.title { return title }
         // "Recently Added" alone has always meant albums.
         let what = content == .albums && !orderName.isEmpty && order != .random ? "" : content.title
+        if content == .pins { return content.title }
         guard !orderName.isEmpty, !what.isEmpty else { return orderName + what }
         // "Most Played Artists". Other languages put it another way.
         return String(localized: "shelf title", defaultValue: "\(orderName) \(what)")
@@ -82,6 +86,7 @@ struct HomeShelf: Codable, Hashable, Identifiable {
         return HomeShelf(content: last.content, order: last.order, display: last.display, limit: last.limit)
     }
 
+    static let pins = HomeShelf(content: .pins, order: .own, display: .cards, limit: 24)
     static let standard = [HomeShelf(order: .played), HomeShelf(order: .added), HomeShelf(content: .playlists, order: .played, name: "Playlists"), HomeShelf(order: .rating)]
 
     /// What has to be asked for before this shelf can be filled, and what it's kept under.
@@ -133,6 +138,7 @@ struct HomeShelf: Codable, Hashable, Identifiable {
     /// Nil while something is still loading.
     @MainActor func items(collections: [String: [Item]]) -> [Item]? {
         if content == .songs { return songs(collections) }
+        if content == .pins { return SidebarLayout.shared.pinned }
         let store = LibraryStore.shared
         guard let all = content == .albums ? store.albums : content == .artists ? store.artists : store.playlists else { return nil }
         var found = all
@@ -186,7 +192,26 @@ final class HomeLayout {
         }
     }
     var isStandard: Bool { all == HomeShelf.standard }
+    /// For an export, and from an import.
+    var everything: [HomeShelf] { all }
+    func replaceAll(_ shelves: [HomeShelf]) { withAnimation(.smooth(duration: 0.3)) { all = shelves } }
+    /// For the sync: all but the pins, which are a shelf only where there's no sidebar. Nil: as it is by itself.
+    var shared: [HomeShelf]? {
+        get {
+            func plain(_ shelves: [HomeShelf]) -> [HomeShelf] { shelves.map { var one = $0; one.id = Self.nobody; return one } }
+            let mine = all.filter { $0.content != .pins }
+            return plain(mine) == plain(HomeShelf.standard) ? nil : mine
+        }
+        set {
+            var new = newValue ?? HomeShelf.standard
+            for (i, shelf) in all.enumerated() where shelf.content == .pins { new.insert(shelf, at: min(i, new.count)) }
+            if new != all { replaceAll(new) }
+        }
+    }
+    private static let nobody = UUID()
     func reset() { all = HomeShelf.standard }
+    /// Something was pinned where there's no sidebar: it needs a shelf to stand on, right at the top.
+    func showPins() { if !all.contains(where: { $0.content == .pins }) { all.insert(.pins, at: 0) } }
     var isEditing = false
     /// The same editor, over the settings.
     var editsFromSettings = false
@@ -224,7 +249,7 @@ struct HomePage: View {
         _filled = State(initialValue: last.filled); _collections = State(initialValue: last.collections)
     }
 
-    private struct Needs: Equatable { var shelves: [HomeShelf]; var albums, artists, playlists: [Item]?; var revision: Int }
+    private struct Needs: Equatable { var shelves: [HomeShelf]; var pins: [Item]; var albums, artists, playlists: [Item]?; var revision: Int }
 
     var body: some View {
         ScrollView {
@@ -241,7 +266,7 @@ struct HomePage: View {
                 if let filled {
                     VStack(alignment: .leading, spacing: 30) {
                     ForEach(filled) { one in
-                        Shelf(title: one.shelf.title, items: Array(one.items.prefix(one.shelf.limit)), all: Array(one.items.prefix(400)), sort: one.shelf.order, display: one.shelf.display, source: one.shelf.content == .songs ? one.shelf.origin.item : nil)
+                        Shelf(title: one.shelf.title, items: Array(one.items.prefix(one.shelf.limit)), all: Array(one.items.prefix(400)), sort: one.shelf.order, display: one.shelf.display, source: one.shelf.content == .songs ? one.shelf.origin.item : nil, isPins: one.shelf.content == .pins)
                             .environment(\.shelfMenu, AnyView(menu(one.shelf)))
                     }
                     if !filled.isEmpty {
@@ -282,7 +307,7 @@ struct HomePage: View {
         .tabTitle(say("Home"), passed: passed)
         #endif
         .sheet(isPresented: $layout.isEditing) { HomeEditor() }
-        .onChange(of: Needs(shelves: layout.shelves, albums: store.albums, artists: store.artists, playlists: store.playlists, revision: store.ratings.hashValue ^ SongIndex.shared.revision ^ (store.problem == nil ? 0 : 1)), initial: true) { fill() }
+        .onChange(of: Needs(shelves: layout.shelves, pins: SidebarLayout.shared.pinned, albums: store.albums, artists: store.artists, playlists: store.playlists, revision: store.ratings.hashValue ^ SongIndex.shared.revision ^ (store.problem == nil ? 0 : 1)), initial: true) { fill() }
         .task(id: [layout.shelves.compactMap(\.needs).joined(separator: ","), "\(store.playlistRevision)", store.client?.serverID ?? ""]) {
             guard let client = store.client, let library = store.library?.id else { return }
             var done = Set<String>()
@@ -311,6 +336,7 @@ struct HomePage: View {
             guard let i = layout.shelves.firstIndex(where: { $0.id == shelf.id }) else { return }
             layout.shelves[i].display = new; layout.shelves[i].limit = new.usual; layout.latest = layout.shelves[i]
         })) { ForEach(shelf.content.displays) { Label($0.title, systemImage: $0.symbol).tag($0) } }.pickerStyle(.menu)
+        if shelf.content == .pins { Button("Edit Pins…", systemImage: "pin") { Navigator.shared.playlistSheet = .pins } }
         Button("Edit Shelf…", systemImage: "slider.horizontal.3") { layout.edited = shelf.id; layout.isEditing = true }
         Divider()
         Button(role: .destructive) { Navigator.shared.prompt = .ask(shelf.deletion { layout.shelves.removeAll { $0.id == shelf.id } }) } label: { TrashLabel("Delete Shelf…") }
@@ -586,7 +612,7 @@ struct HomeEditor: View {
 }
 
 extension HomeShelf.Content {
-    var symbol: String { self == .albums ? "square.stack" : self == .artists ? "music.microphone" : self == .songs ? "music.note" : "music.note.list" }
+    var symbol: String { self == .albums ? "square.stack" : self == .artists ? "music.microphone" : self == .songs ? "music.note" : self == .pins ? "pin" : "music.note.list" }
 }
 
 /// Three short questions, then "Add" and you're back at the list.
@@ -607,7 +633,7 @@ private struct ShelfWizard: View {
                         ForEach(HomeShelf.Content.allCases) { content in
                             choice(content.title, content.symbol, isOn: shelf.content == content) {
                                 if shelf.content != content { shelf.turn(into: content) }
-                                path = [content == .playlists ? .look : .origin]
+                                path = [content == .playlists || content == .pins ? .look : .origin]
                             }
                         }
                     } header: { Text("What should it show?") }
@@ -648,7 +674,10 @@ private struct ChoiceRow: View {
 extension HomeShelf {
     /// Something else, keeping what still makes sense.
     mutating func turn(into new: Content) {
+        let wasPins = content == .pins
         content = new
+        if new == .pins { origin = .everything; order = .own; display = .cards; limit = 24; return }
+        if wasPins { order = .played; display = .row; limit = Shelf.Display.row.usual }
         switch origin {
         case .everything: break
         case .genre, .collection, .artist: if new == .playlists || (new == .artists && { if case .artist = origin { true } else { false } }()) { origin = .everything }
@@ -742,10 +771,10 @@ private struct ShelfLook: View {
             Picker("Show at Most", selection: $shelf.limit) { ForEach(HomeShelf.limits, id: \.self) { Text("\($0)").tag($0) } }
                 .onChange(of: shelf.display) { old, new in if shelf.limit == old.usual { shelf.limit = new.usual } }
                 .spot("Show at Most")
-            Picker("Order", selection: $shelf.order) { ForEach(SortOrder.allowed(shelf.content.orders).filter { $0 != .own || shelf.needs != "songs" }) { Text($0.title).tag($0) } }.spot("Order")
+            if shelf.content != .pins { Picker("Order", selection: $shelf.order) { ForEach(SortOrder.allowed(shelf.content.orders).filter { $0 != .own || shelf.needs != "songs" }) { Text($0.title).tag($0) } }.spot("Order") }
             NameField(shelf: $shelf).spot("Name")
         } footer: {
-            Text(shelf.order == .rating ? (LibraryStore.shared.onlyHearts ? "Only your favorites." : "Only what you’ve rated with four stars or more.") : shelf.order == .played || shelf.order == .plays ? "Only what you’ve played." : "")
+            Text(shelf.order == .rating ? (LibraryStore.shared.onlyHearts ? "Only your favorites." : "Only what you’ve rated with four stars or more.") : shelf.order == .played || shelf.order == .plays ? "Only what you’ve played." : shelf.content == .pins ? "Pin anything you like in its menu. Press the shelf’s heading to sort them." : "")
         }
         Section("Preview") {
             let items = shelf.items(collections: loaded)
@@ -799,7 +828,7 @@ private struct ShelfPreview: View {
             .frame(height: height * scale)
             .frame(maxWidth: .infinity)
             .overlay(alignment: .topLeading) {
-                Shelf(title: shelf.title, items: items, sort: shelf.order, display: shelf.display, source: shelf.content == .songs ? shelf.origin.item : nil)
+                Shelf(title: shelf.title, items: items, sort: shelf.order, display: shelf.display, source: shelf.content == .songs ? shelf.origin.item : nil, isPins: shelf.content == .pins)
                     .padding(.vertical, 18)
                     .frame(width: page)
                     .fixedSize(horizontal: false, vertical: true)
@@ -832,7 +861,7 @@ private struct ShelfEditor: View {
         Form {
             Section {
                 Picker("Show", selection: Binding(get: { shelf.content }, set: { shelf.turn(into: $0) })) { ForEach(HomeShelf.Content.allCases) { Text($0.title).tag($0) } }
-                if shelf.content != .playlists {
+                if shelf.content != .playlists, shelf.content != .pins {
                     Button(action: chooseOrigin) {
                         LabeledContent("From") { HStack(spacing: 8) { Text(shelf.origin.title ?? say("Whole Library")); Image(systemName: "chevron.right").font(.scaled(size: 11, weight: .semibold)).foregroundStyle(.tertiary) } }.contentShape(Rectangle())
                     }

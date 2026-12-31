@@ -117,11 +117,11 @@ extension DevTools {
         // A picture of its own
         let old = list("Many")?.thumb
         let picture = NSImage(size: NSSize(width: 900, height: 500), flipped: false) { NSColor.orange.setFill(); $0.fill(); return true }
-        let square = picture.tiffRepresentation.flatMap(PlaylistPicture.square)
+        let square = picture.tiffRepresentation.flatMap { PictureCut.open($0) }.flatMap { PictureCut.jpeg($0, PictureCut()) }
         check("made square", square.map { $0.1.size.width == $0.1.size.height && $0.0.starts(with: [0xff, 0xd8]) } == true, "\(square?.1.size ?? .zero)")
-        check("not a picture, no crash", PlaylistPicture.square(Data("no".utf8)) == nil)
+        check("not a picture, no crash", PictureCut.open(Data("no".utf8)) == nil)
         if let jpeg = square?.0 {
-            let worked = await store.edit(list("Many")!, title: "Many", from: after, to: after, picture: jpeg)
+            let worked = await store.edit(list("Many")!, title: "Many", from: after, to: after, picture: .new(jpeg))
             let said = await log()
             check("the server took it", worked && said.contains("picture for Many image/jpeg"), store.notice ?? "-")
             check("and it shows", list("Many")?.thumb != old && list("Many")?.thumb != nil, "\(old ?? "-") \(list("Many")?.thumb ?? "-")")

@@ -1,4 +1,4 @@
-#if !DEV
+#if !DEV || os(watchOS)
 /// The checks for development aren't in the app that's given to anybody.
 enum DevTools {
     @MainActor static func showDemo() {}

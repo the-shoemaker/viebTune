@@ -9,6 +9,24 @@ final class Connection {
     private(set) var isOnline = true
     /// Mobile data, or a hotspot that uses it.
     private(set) var isMobile = false
+    #if os(watchOS)
+    // A real watch tells apps nothing about its connection: a path monitor says there is none, whatever is there. So it counts as online,
+    // and whoever asks a server finds out.
+    private init() {}
+    private var looked = Date.distantPast
+
+    /// Back in front: much may have changed while nobody looked, from the Wi-Fi at home to none at all.
+    func look() {
+        guard Date().timeIntervalSince(looked) > 20 else { return }
+        looked = Date()
+        Bandwidth.forget()
+        Task {
+            await LibraryStore.shared.reconnect()
+            if !LibraryStore.shared.isOffline { StreamSource.wakeAll(); Player.shared.connectionReturned() }
+            Downloads.shared.pump()
+        }
+    }
+    #else
     private let monitor = NWPathMonitor()
     private var place: String?
     private var settling: Task<Void, Never>?
@@ -43,6 +61,7 @@ final class Connection {
             Downloads.shared.pump()
         }
     }
+    #endif
 }
 
 /// How much of the original is worth its data. Servers convert to MP3.
@@ -125,12 +144,21 @@ enum Storage {
         Task.detached(priority: .background) {
             try? await Task.sleep(for: .seconds(8))
             PictureFiles.tidy()
-            prune(AnswerCache.directory, limit: 300 << 20, keeping: ["library.snapshot"])
-            prune(folder("Found Lyrics"), limit: 100 << 20)
+            #if os(watchOS)
+            let answers = 60 << 20, lyrics = 20 << 20
+            #else
+            let answers = 300 << 20, lyrics = 100 << 20
+            #endif
+            prune(AnswerCache.directory, limit: answers, keeping: ["library.snapshot"])
+            prune(folder("Found Lyrics"), limit: lyrics)
         }
     }
     static var free: Int64 {
         let home = URL(fileURLWithPath: NSHomeDirectory())
+        #if os(watchOS)
+        return ((try? FileManager.default.attributesOfFileSystem(forPath: home.path))?[.systemFreeSize] as? NSNumber)?.int64Value ?? .max
+        #else
         return (try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? .max
+        #endif
     }
 }

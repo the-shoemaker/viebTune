@@ -253,7 +253,7 @@ struct MenuBarCard: View {
         return VStack(spacing: 0) {
             HStack(spacing: 14) {
                 Button { MenuBarPlayer.openApp { Navigator.shared.showStage(true) } } label: {
-                    Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 260, shape: .rounded(11)) }
+                    MeltingCover(path: player.track?.thumb, pixels: 260, shape: .rounded(11))
                         .tellsWhySilent(radius: 11).frame(width: 92, height: 92)
                         .shadow(color: .black.opacity(0.28), radius: 9, y: 4)
                         .scaleEffect(player.isPlaying ? 1 : 0.94)
@@ -276,7 +276,8 @@ struct MenuBarCard: View {
             Scrubber(tint: .white, stacked: true).padding(.top, 16)
             Transport(scale: 1.1, spacing: 10, roomForSkips: 0).padding(.top, 2)
             HStack(spacing: 2) {
-                Volume(tint: .white, width: 176).frame(maxWidth: .infinity, alignment: .leading)
+                Volume(tint: .white, width: 150).frame(maxWidth: .infinity, alignment: .leading)
+                SpeakerButton()
                 sleep
                 more
             }

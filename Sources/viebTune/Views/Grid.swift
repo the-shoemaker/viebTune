@@ -320,6 +320,8 @@ struct Covers: View {
     @Namespace private var space
     @AppStorage("coverWidth") private var size = CoverSize.standard
     @State private var width: CGFloat = 900
+    /// Which list it is, for moving things in it.
+    @State private var list = UUID()
 
     var body: some View {
         // The covers fly between their places in the grid and in the list.
@@ -340,8 +342,8 @@ struct Covers: View {
         .measuresWidth { width = $0 }
     }
 
-    private func rows(_ items: [Item]) -> some View { ForEach(items) { ItemRow(item: $0, width: width, space: space, collection: collection) } }
-    private func cards(_ items: [Item]) -> some View { ForEach(items) { Card(item: $0, subtitle: subtitle?($0), collection: collection, space: space) } }
+    private func rows(_ items: [Item]) -> some View { ForEach(items) { ItemRow(item: $0, width: width, space: space, collection: collection).modifier(Draggable(list: list, id: $0.id, key: $0.ratingKey)) } }
+    private func cards(_ items: [Item]) -> some View { ForEach(items) { Card(item: $0, subtitle: subtitle?($0), collection: collection, space: space).modifier(Draggable(list: list, id: $0.id, key: $0.ratingKey, across: true, gap: size.spacing)) } }
     private func header(_ part: LetterSection) -> some View {
         Text(part.letter).font(.scaled(size: 15, weight: .bold)).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, Navigator.shared.asList ? 14 : 0).padding(.bottom, Navigator.shared.asList ? 4 : -8)
@@ -509,7 +511,7 @@ struct ItemRow: View {
         .overlay(alignment: .bottom) { RowLine(hidden: hovering).padding(.leading, 58 + rowInset).padding(.trailing, rowInset) }
         .contentShape(Rectangle())
         .pageHover { hovering = $0 }
-        .onTapGesture { Navigator.shared.open(item, from: spot, radius: isArtist ? 999 : 6, badge: hovering ? .row : nil) }
+        .onTapGesture { Navigator.shared.open(item, from: spot, radius: isArtist ? 999 : 6, lies: true, badge: hovering ? .row : nil) }
         .itemMenu { if item.kind == .track { MixItem(song: item) }; ItemMenu(item: item, collection: collection) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -529,6 +531,8 @@ struct GridPage: View {
     @State private var sorted: [Item] = []
     @State private var letters: [LetterSection]?
     @State private var find = ""
+    /// The page of playlists has your folders above them, and one folder's page can be changed.
+    private let folders: Bool, folder: PlaylistFolders.Folder?
     /// Kept for the pages with a memory. The chips under the title show that it's on.
     @AppStorage private var kept: PartFilter
     @State private var own = PartFilter()
@@ -536,7 +540,8 @@ struct GridPage: View {
     private var filter: PartFilter { remembers ? kept : own }
     private var filters: Bool { kind == .album || kind == .artist }
 
-    init(title: String, items: [Item]?, kind: Item.Kind, emptyText: String = say("Nothing Here Yet"), emptyHint: String? = nil, sort: SortOrder? = nil, memory: String = "") {
+    init(title: String, items: [Item]?, kind: Item.Kind, emptyText: String = say("Nothing Here Yet"), emptyHint: String? = nil, sort: SortOrder? = nil, memory: String = "", folders: Bool = false, folder: PlaylistFolders.Folder? = nil) {
+        self.folders = folders; self.folder = folder
         self.title = title; self.items = items; self.kind = kind; self.emptyText = emptyText; self.emptyHint = emptyHint
         // `memory` is what the order is kept under, the same in every language. Pages opened from a shelf start the way the shelf was sorted and share one memory.
         _order = AppStorage(wrappedValue: Sorting(sort ?? .title), sort == nil ? "sort.\(memory)" : "sort.shelf.\(sort!.rawValue)")
@@ -546,9 +551,11 @@ struct GridPage: View {
 
     var body: some View {
         let chosen = remembers ? $kept : $own
+        // Searched for, they're all there, whichever folder they're in.
+        let showsFolders = folders && find.isEmpty && !PlaylistFolders.shared.all.isEmpty
         Group {
             if items == nil { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-            else if items?.isEmpty == true { empty }
+            else if items?.isEmpty == true, !showsFolders { empty }
             else {
                 ScrollViewReader { scroll in
                     ScrollView {
@@ -556,10 +563,12 @@ struct GridPage: View {
                             HStack {
                                 PageHeading(title)
                                 Spacer()
-                                if kind == .playlist { NewPlaylistButton() }
+                                if let folder { Menu { FolderItems(folder: folder) } label: { Image(systemName: "ellipsis") }.menuButton(small: true).accessibilityLabel("More") }
+                                if kind == .playlist { NewPlaylistButton(folder: folder?.id) }
                                 ArrangeControls(order: $order, options: SortOrder.options(for: kind), filter: filters ? (chosen, items ?? [], kind) : nil)
                             }
-                            if filters { MusicFilterChips(filter: chosen, kind: kind) }
+                            if filters { MusicFilterChips(filter: chosen, kind: kind, shown: sorted, smart: remembers ? filter : nil) }
+                            if showsFolders { FolderShelf().transition(.opacity) }
                             if sorted.isEmpty, !find.isEmpty { NothingFound(text: find) } else if sorted.isEmpty, filters { PartFilterEmpty(filter: chosen) }
                             Covers(items: sorted, letters: letters).environment(\.sortedBy, order.order)
                                 // The arrows and lines of the rows end well before the letters.
@@ -575,6 +584,7 @@ struct GridPage: View {
             }
         }
         .onChange(of: items, initial: true) { arrange() }
+        .onChange(of: folders ? PlaylistFolders.shared.all.flatMap(\.lists) : []) { withAnimation(.smooth(duration: 0.3)) { arrange() } }
         .onChange(of: order) { withAnimation(.smooth(duration: 0.3)) { arrange() } }
         .onChange(of: find) { arrange() }
         .onChange(of: filter) { withAnimation(.smooth(duration: 0.3)) { arrange() } }
@@ -597,12 +607,12 @@ struct GridPage: View {
         } else {
             ContentUnavailableView {
                 Label(emptyText, systemImage: kind == .artist ? "music.microphone" : kind == .playlist ? "music.note.list" : kind == .collection ? "rectangle.stack" : "music.note")
-            } description: { if let emptyHint { Text(emptyHint) } } actions: { if kind == .playlist { NewPlaylistButton(isWide: true).fontWeight(.semibold) } }
+            } description: { if let emptyHint { Text(emptyHint) } } actions: { if kind == .playlist { NewPlaylistButton(isWide: true, folder: folder?.id).fontWeight(.semibold) } }
         }
     }
 
     private func arrange() {
-        let all = items ?? []
+        let all = folders && find.isEmpty ? PlaylistFolders.shared.loose(items ?? []) : items ?? []
         // Sorting thousands of names by hand takes a moment: coming back to a page finds it done.
         // Not by rating, which changes without the list changing.
         let filters = filters && filter.isOn(kind), keeps = order.order != .rating && !filters
@@ -770,6 +780,8 @@ struct Shelf: View {
     var display = Display.row
     /// Where the songs are from, if it's one thing.
     var source: Item?
+    /// Things of all kinds that you put there yourself.
+    var isPins = false
     @AppStorage("coverWidth") private var size = CoverSize.standard
     @State private var width: CGFloat = 400
     var subtitle: (Item) -> String? = { _ in nil }
@@ -777,7 +789,8 @@ struct Shelf: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SectionLink(title) {
-                if let source, display == .feature || source.kind == .album { Navigator.shared.open(source) }
+                if isPins { Navigator.shared.playlistSheet = .pins }
+                else if let source, display == .feature || source.kind == .album { Navigator.shared.open(source) }
                 else if items.first?.kind == .track { Navigator.shared.open(.songs(title: title, items: all ?? items)) }
                 else { Navigator.shared.open(.covers(title: title, items: all ?? items, sort: sort)) }
             }.padding(.horizontal, pageMargin)
@@ -803,8 +816,8 @@ struct Shelf: View {
                     #endif
                 case .grid:
                     Group {
-                        if items.count > 60 { LazyVGrid(columns: size.columns, alignment: .leading, spacing: size.rowSpacing) { ForEach(items) { Card(item: $0, subtitle: subtitle($0)) } } }
-                        else { GlidingGrid(size: size, count: items.count) { ForEach(items) { Card(item: $0, subtitle: subtitle($0)) } } }
+                        if items.count > 60 { LazyVGrid(columns: size.columns, alignment: .leading, spacing: size.rowSpacing) { ForEach(items) { Card(item: $0, subtitle: under($0)) } } }
+                        else { GlidingGrid(size: size, count: items.count) { ForEach(items) { Card(item: $0, subtitle: under($0)) } } }
                     }
                         .environment(\.keepsFactLine, anyFacts)
                         .padding(.horizontal, pageMargin)
@@ -814,7 +827,7 @@ struct Shelf: View {
                     #else
                     let columns = [GridItem(.adaptive(minimum: 160, maximum: 320), spacing: 8)]
                     #endif
-                    LazyVGrid(columns: columns, spacing: columns[0].spacing) { ForEach(items) { CompactCard(item: $0) } }.padding(.horizontal, pageMargin)
+                    LazyVGrid(columns: columns, spacing: columns[0].spacing) { ForEach(items) { CompactCard(item: $0, subtitle: isPins ? $0.kind.title : nil) } }.padding(.horizontal, pageMargin)
                 case .feature:
                     FeatureShelf(title: title, songs: items, source: source, play: play).padding(.horizontal, pageMargin)
                 case .list where items.first?.kind == .track:
@@ -831,13 +844,17 @@ struct Shelf: View {
         }
     }
 
-    private var cards: some View { ForEach(items) { Card(item: $0, subtitle: subtitle($0)).frame(width: size.shelf) } }
+    private var cards: some View { ForEach(items) { Card(item: $0, subtitle: under($0)).frame(width: size.shelf) } }
+
+    private func under(_ item: Item) -> String? { isPins ? item.kind.title : subtitle(item) }
 
     @Environment(\.sortedBy) private var sortedBy
     /// Room for the line with the year and plays only where a cover has something to say there.
     private var anyFacts: Bool { items.contains { facts($0, sortedBy: sortedBy)?.isEmpty == false } }
 
     private func play(_ song: Item?, _ shuffled: Bool) {
+        // On its own, as from the sidebar.
+        if isPins, let song { return Player.shared.press(song) }
         if let song, Player.shared.pressedAgain(song) { return }
         let list = all ?? items
         Player.shared.play(list, startingAt: song.flatMap { song in list.firstIndex { $0.ratingKey == song.ratingKey } }, shuffled: shuffled, context: source?.ratingKey, title: source?.title ?? title)
@@ -846,12 +863,14 @@ struct Shelf: View {
 
 /// A small cover with its name beside it, two next to each other on iPhone.
 struct CompactCard: View {
+    private static let radius: CGFloat = 9
     let item: Item
+    var subtitle: String?
     @State private var hovering = false
     @State private var spot = UUID()
     @Environment(\.playSong) private var playSong
     private var fact: String? { facts(item, sortedBy: nil, year: false).flatMap { $0.isEmpty ? nil : $0 } }
-    private var detail: String { item.kind == .playlist ? item.count.map(songs) ?? "" : item.kind == .artist ? item.genre ?? "" : item.artistName }
+    private var detail: String { subtitle ?? (item.kind == .playlist ? item.count.map(songs) ?? "" : item.kind == .artist ? item.genre ?? "" : item.artistName) }
     #if os(macOS)
     private let height: CGFloat = 60
     #else
@@ -860,7 +879,7 @@ struct CompactCard: View {
 
     var body: some View {
         let isArtist = item.kind == .artist
-        Button { if item.kind == .track, let playSong { playSong(item) } else { Navigator.shared.open(item, from: spot, radius: isArtist ? 999 : 0) } } label: {
+        Button { if item.kind == .track, let playSong { playSong(item) } else { Navigator.shared.open(item, from: spot, radius: isArtist ? 999 : Self.radius, trailing: isArtist ? nil : 0, lies: true) } } label: {
             HStack(spacing: 13) {
                 Artwork(path: item.thumb, pixels: 160, shape: isArtist ? .circle : .rounded(0), symbol: isArtist ? "music.microphone" : "music.note")
                     .frame(width: isArtist ? height - 12 : height, height: isArtist ? height - 12 : height)
@@ -878,8 +897,8 @@ struct CompactCard: View {
             .padding(.trailing, 10)
             .frame(height: height)
             .background(.primary.opacity(hovering ? 0.13 : 0.075))
-            .clipShape(.rect(cornerRadius: 9, style: .continuous))
-            .contentShape(.rect(cornerRadius: 9, style: .continuous))
+            .clipShape(.rect(cornerRadius: Self.radius, style: .continuous))
+            .contentShape(.rect(cornerRadius: Self.radius, style: .continuous))
         }
         .buttonStyle(TilePress())
         .pageHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }

@@ -40,6 +40,8 @@ protocol MusicClient: Sendable {
     func search(_ text: String, library: String) async throws -> [Item]
     /// Every song there is, for searching.
     func songs(_ library: String) async throws -> [Item]
+    /// Where the server has the files of all songs, or of those in one playlist, by their ids.
+    func paths(_ library: String, playlist: String?) async throws -> [String: String]
     /// The songs you've rated or marked as favourites, best first.
     func ratedSongs(_ library: String) async throws -> [Item]
 
@@ -49,22 +51,41 @@ protocol MusicClient: Sendable {
     @discardableResult func createPlaylist(_ title: String, tracks: [String], library: String) async throws -> String?
     /// A playlist or collection.
     func rename(_ list: Item, to title: String) async throws
+    /// A few words about a playlist or collection. An empty text takes them away.
+    func describe(_ list: Item, as text: String) async throws
     /// A JPEG, instead of the one the server puts together from the covers.
     func setPicture(_ jpeg: Data, of list: Item) async throws
+    /// Back to the server's own.
+    func removePicture(of list: Item) async throws
     func add(_ tracks: [String], toPlaylist id: String) async throws
     func remove(_ tracks: [Item], fromPlaylist id: String) async throws
     /// Right behind another song of the list, or to its beginning. Some servers want the place it ends up at instead.
     func move(_ track: Item, after: Item?, to index: Int, inPlaylist id: String) async throws
+
+    /// The libraries a playlist that fills itself can take its songs from.
+    var smartHomes: [MusicLibrary] { get }
+    /// Whether that library's server keeps such a list up to date by itself.
+    func canFill(_ library: String) -> Bool
+    @discardableResult func createSmart(_ title: String, _ rules: SmartRules, library: String) async throws -> String?
+    func setRules(_ rules: SmartRules, of list: Item) async throws
+    /// Nil if somebody made it elsewhere, with rules the app has no words for.
+    func rules(of list: Item) async throws -> SmartRules?
 
     func collections(_ library: String) async throws -> [Item]
     func collectionItems(_ id: String) async throws -> [Item]
     func createCollection(_ title: String, with item: Item, library: String) async throws
     func add(_ item: Item, toCollection id: String) async throws
     func remove(_ item: Item, fromCollection id: String) async throws
+    /// Whether a collection can have an order of its own.
+    func canSort(collection id: String) -> Bool
+    func move(_ item: Item, after: Item?, inCollection id: String) async throws
     /// A playlist or collection.
     func delete(_ list: Item) async throws
 
     func rate(_ id: String, stars: Double) async throws
+    /// A place for this app's settings, only for the one who's signed in.
+    func notes() async throws -> String?
+    func keepNotes(_ text: String, library: String) async throws
     /// Tells the server what's playing (Now Playing, play counts, last played).
     func timeline(_ track: Item, state: String, position: Double) async
 
@@ -156,7 +177,16 @@ struct MusicServer: Codable, Hashable, Identifiable, Sendable {
 
 extension MusicClient {
     func usesHearts(_ id: String) -> Bool { usesHearts }
+    var smartHomes: [MusicLibrary] { [] }
+    func canFill(_ library: String) -> Bool { false }
+    func createSmart(_ title: String, _ rules: SmartRules, library: String) async throws -> String? { throw SmartRules.NotHere() }
+    func setRules(_ rules: SmartRules, of list: Item) async throws { throw SmartRules.NotHere() }
+    func rules(of list: Item) async throws -> SmartRules? { nil }
+    func canSort(collection id: String) -> Bool { false }
+    func move(_ item: Item, after: Item?, inCollection id: String) async throws { throw SmartRules.NotHere() }
     var homes: [MusicLibrary] { [] }
+    func notes() async throws -> String? { throw PlexError.badResponse }
+    func keepNotes(_ text: String, library: String) async throws { throw PlexError.badResponse }
 
     /// Jellyfin only keeps the last time of each song.
     func plays(_ library: String) async throws -> [Item] { try await lastPlayed(library) }

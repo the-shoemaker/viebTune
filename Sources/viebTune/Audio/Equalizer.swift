@@ -60,6 +60,20 @@ final class Equalizer {
 
     /// Whoever chooses one wants to hear it, so that switches the equalizer on.
     func use(_ preset: Preset) { basis = own.contains(preset) ? preset.name : nil; bands = preset.bands; if !isOn { isOn = true } }
+    /// An import has brought other settings.
+    func reread() {
+        let defaults = UserDefaults.standard
+        if let kept = defaults.data(forKey: "equalizerOwn").flatMap({ try? JSONDecoder().decode([Preset].self, from: $0) }) { own = kept.filter { $0.bands.count == 10 && $0.bands.allSatisfy(Self.range.contains) } }
+        if let kept = defaults.array(forKey: "equalizerBands") as? [Double], kept.count == 10, kept.allSatisfy(Self.range.contains) { bands = kept } else { let now = bands; bands = now }
+        basis = defaults.string(forKey: "equalizerBasis"); isOn = defaults.bool(forKey: "equalizerOn")
+    }
+    /// Presets from your other devices. Nil: it's gone. The sound stays as it is: which one is right depends on the headphones.
+    func take(_ news: [(name: String, bands: [Double]?)]) {
+        for (name, bands) in news {
+            own.removeAll { $0.name == name }
+            if let bands, bands.count == 10, bands.allSatisfy(Self.range.contains) { own.append(Preset(name: name, bands: bands)) }
+        }
+    }
     /// Back to flat. Off stays off.
     func reset() { basis = nil; bands = Self.flat.bands }
 

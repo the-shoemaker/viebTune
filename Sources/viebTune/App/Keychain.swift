@@ -18,14 +18,14 @@ enum Keychain {
         guard let value else { SecItemDelete(query(account) as CFDictionary); return }
         // Changed in place: taken out first, it would be lost if it couldn't be put back.
         var new: [CFString: Any] = [kSecValueData: Data(value.utf8)]
-        #if os(iOS)
+        #if !os(macOS)
         new[kSecAttrAccessible] = readable
         #endif
         guard SecItemUpdate(query(account) as CFDictionary, new as CFDictionary) == errSecItemNotFound else { return }
         SecItemAdd(query(account).merging(new) { $1 } as CFDictionary, nil)
     }
 
-    #if os(iOS)
+    #if !os(macOS)
     /// Also with the screen locked, once the iPhone was unlocked after starting: music goes on and downloads arrive in a pocket.
     private static let readable = kSecAttrAccessibleAfterFirstUnlock
 

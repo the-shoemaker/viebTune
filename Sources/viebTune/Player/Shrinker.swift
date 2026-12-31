@@ -4,6 +4,10 @@ import AVFoundation
 /// so the original is fetched, which is quick and safe, and the rest happens here.
 enum Shrinker {
     enum Failure: Error { case unreadable, incomplete }
+    #if os(watchOS)
+    /// Nobody looks at the app, it only plays: then the watch stops apps that work hard, so there's a long break after every bit of work.
+    nonisolated(unsafe) static var isGentle = false
+    #endif
 
     /// Writes an AAC file and returns its size.
     static func shrink(_ name: String, to new: String, kbps: Int) throws -> Int64 {
@@ -19,6 +23,10 @@ enum Shrinker {
                                                                       AVEncoderAudioQualityKey: AVAudioQuality.max.rawValue], commonFormat: .pcmFormatFloat32, interleaved: false)
             guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8192), let data = buffer.floatChannelData else { throw Failure.unreadable }
             while true {
+                #if os(watchOS)
+                let began = ProcessInfo.processInfo.systemUptime
+                defer { if isGentle { Thread.sleep(forTimeInterval: min((ProcessInfo.processInfo.systemUptime - began) * 5, 1)) } }
+                #endif
                 let n = try decoder.decode(data[0], data[1], frames: 8192)
                 guard n > 0 else { break }
                 buffer.frameLength = AVAudioFrameCount(n)
@@ -32,7 +40,7 @@ enum Shrinker {
         let place = DownloadFiles.song(new)
         try? FileManager.default.removeItem(at: place)
         try FileManager.default.moveItem(at: target, to: place)
-        #if os(iOS)
+        #if !os(macOS)
         try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: place.path)
         #endif
         return size

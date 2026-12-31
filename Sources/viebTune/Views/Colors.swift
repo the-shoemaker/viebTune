@@ -42,13 +42,15 @@ struct Tone: Equatable {
         chroma = (a * a + c * c).squareRoot(); hue = atan2(c, a) * 180 / .pi
     }
 
-    var color: Color {
+    var color: Color { let (red, green, blue) = parts; return Color(.sRGB, red: red, green: green, blue: blue) }
+    var rgb: UInt32 { let (red, green, blue) = parts; return UInt32((red * 255).rounded()) << 16 | UInt32((green * 255).rounded()) << 8 | UInt32((blue * 255).rounded()) }
+    private var parts: (Double, Double, Double) {
         let a = chroma * cos(hue * .pi / 180), b = chroma * sin(hue * .pi / 180)
         let l = pow(light + 0.3963377774 * a + 0.2158037573 * b, 3), m = pow(light - 0.1055613458 * a - 0.0638541728 * b, 3), s = pow(light - 0.0894841775 * a - 1.2914855480 * b, 3)
         func encoded(_ x: Double) -> Double { x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1 / 2.4) - 0.055 }
-        return Color(.sRGB, red: encoded(min(max(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, 0), 1)),
-                     green: encoded(min(max(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, 0), 1)),
-                     blue: encoded(min(max(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s, 0), 1)))
+        return (encoded(min(max(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, 0), 1)),
+                encoded(min(max(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, 0), 1)),
+                encoded(min(max(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s, 0), 1)))
     }
 }
 

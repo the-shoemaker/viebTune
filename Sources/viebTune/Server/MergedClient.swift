@@ -375,6 +375,12 @@ struct MergedClient: MusicClient {
     func search(_ text: String, library: String) async throws -> [Item] { joined(try await gather { try await $0.client.search(text, library: $0.library) }) }
 
     func songs(_ library: String) async throws -> [Item] { joined(try await gather { try await $0.client.songs($0.library) }) }
+    func paths(_ library: String, playlist: String?) async throws -> [String: String] {
+        if let playlist { let l = try list(playlist); return Dictionary(try await l.client.paths("", playlist: l.id).map { (Self.add(l.tag, to: $0), $1) }, uniquingKeysWith: { a, _ in a }) }
+        var all: [String: String] = [:]
+        for part in parts { for (id, path) in (try? await part.client.paths(part.library, playlist: nil)) ?? [:] { all[Self.add(part.tag, to: id)] = path } }
+        return all
+    }
     func ratedSongs(_ library: String) async throws -> [Item] { Self.mergeSongs(try await gather { try await $0.client.ratedSongs($0.library) }) }
 
     // MARK: Playlists and collections stay on the server they're on
@@ -430,7 +436,13 @@ struct MergedClient: MusicClient {
             return item
         }
     }
-    func tracks(ofPlaylist id: String) async throws -> [Item] { let l = try list(id); return try await l.client.tracks(ofPlaylist: l.id).map { Self.tagged($0, l.tag) } }
+    func tracks(ofPlaylist id: String) async throws -> [Item] { let l = try list(id); return noted(try await l.client.tracks(ofPlaylist: l.id).map { Self.tagged($0, l.tag) }, id) }
+    private func noted(_ items: [Item], _ list: String) -> [Item] {
+        #if !os(watchOS)
+        ListMembers.note(items, in: list)
+        #endif
+        return items
+    }
     /// `library`: one of the `homes`, or anything else to have it chosen.
     func createPlaylist(_ title: String, tracks: [String], library: String) async throws -> String? {
         // Where most of its songs are.
@@ -444,6 +456,19 @@ struct MergedClient: MusicClient {
     }
     func rename(_ list: Item, to title: String) async throws { let l = try self.list(list.ratingKey); try await l.client.rename(plain(list), to: title) }
     func setPicture(_ jpeg: Data, of list: Item) async throws { let l = try self.list(list.ratingKey); try await l.client.setPicture(jpeg, of: plain(list)) }
+    func describe(_ list: Item, as text: String) async throws { let l = try self.list(list.ratingKey); try await l.client.describe(plain(list), as: text) }
+    func removePicture(of list: Item) async throws { let l = try self.list(list.ratingKey); try await l.client.removePicture(of: plain(list)) }
+
+    /// "tag/library", for every library that's shown.
+    var smartHomes: [MusicLibrary] { parts.map { MusicLibrary(id: $0.tag + "/" + $0.library, title: $0.name) } }
+    func canFill(_ library: String) -> Bool { parts.first { $0.tag + "/" + $0.library == library }.map { $0.client.canFill($0.library) } ?? false }
+    func createSmart(_ title: String, _ rules: SmartRules, library: String) async throws -> String? {
+        guard let part = parts.first(where: { $0.tag + "/" + $0.library == library }) ?? parts.first else { throw PlexError.unreachable }
+        return try await part.client.createSmart(title, rules, library: part.library).map { Self.add(part.tag, to: $0) }
+    }
+    func setRules(_ rules: SmartRules, of list: Item) async throws { let l = try self.list(list.ratingKey); try await l.client.setRules(rules, of: plain(list)) }
+    func rules(of list: Item) async throws -> SmartRules? { let l = try self.list(list.ratingKey); return try await l.client.rules(of: plain(list)) }
+
     func add(_ tracks: [String], toPlaylist id: String) async throws {
         let l = try list(id), songs = try await match(tracks, on: l.tag)
         try await l.client.add(songs.found, toPlaylist: l.id)
@@ -456,7 +481,7 @@ struct MergedClient: MusicClient {
         var seen = Set<String>()
         return try await gather { try await $0.client.collections($0.library) }.flatMap { $0 }.filter { seen.insert($0.ratingKey).inserted }
     }
-    func collectionItems(_ id: String) async throws -> [Item] { let l = try list(id); return known(try await l.client.collectionItems(l.id).map { Self.tagged($0, l.tag) }) }
+    func collectionItems(_ id: String) async throws -> [Item] { let l = try list(id); return noted(known(try await l.client.collectionItems(l.id).map { Self.tagged($0, l.tag) }), id) }
     func createCollection(_ title: String, with item: Item, library: String) async throws {
         let copy = try one(item.ratingKey)
         var plain = plain(item); plain.ratingKey = copy.id
@@ -471,6 +496,16 @@ struct MergedClient: MusicClient {
         let l = try list(id)
         var plain = plain(item); plain.ratingKey = try await match(item.ratingKey, on: l.tag)
         try await l.client.remove(plain, fromCollection: l.id)
+    }
+    func canSort(collection id: String) -> Bool { (try? list(id))?.client.canSort(collection: id) ?? false }
+    func move(_ item: Item, after: Item?, inCollection id: String) async throws {
+        let l = try list(id)
+        /// Its own copy: a collection never holds one from another server.
+        func own(_ item: Item) throws -> Item {
+            guard let here = all(item.ratingKey).first(where: { $0.tag == l.tag }) else { throw PlexError.unreachable }
+            var plain = plain(item); plain.ratingKey = here.id; return plain
+        }
+        try await l.client.move(own(item), after: after.map(own), inCollection: l.id)
     }
     func delete(_ item: Item) async throws { let l = try list(item.ratingKey); try await l.client.delete(plain(item)) }
 

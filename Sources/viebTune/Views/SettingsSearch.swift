@@ -37,6 +37,9 @@ extension AppSettings {
         add("library", nil, "Add Jellyfin Server", "Add Jellyfin Server", "connect server, new server, another server, address, log in, emby, Server hinzufügen, neuer Server, Adresse, anmelden")
         add("library", nil, "Reload Library", "Reload Library", "refresh, rescan, scan, update, sync, missing albums, new music not showing, new songs, neu laden, aktualisieren, fehlende Alben, neue Musik")
 
+        add("library", "Your Devices", "Sync Settings and Folders", "Sync Settings and Folders", "same on all your devices, sync, synchronise, synchronize, cloud, icloud, playlist folders, pins, transfer settings, iphone, mac, auf allen Geräten gleich, synchronisieren, abgleichen, Playlist-Ordner, Einstellungen übertragen")
+        add("library", "Your Devices", "What’s Synced", "What’s Synced", "what's the same, which settings are synced, sync list, per device, was ist gleich, welche Einstellungen, pro Gerät")
+
         #if !STORE
         let lidarr = Lidarr.shared
         page("Requests", "requests", "lidarr, ask for music, wish, order music, missing albums, get new music, discover, overseerr, connect lidarr, Wünsche, Musik anfragen, fehlende Alben, entdecken" + (lidarr.isOn ? "" : ", api key, address, Adresse, Schlüssel"))
@@ -62,6 +65,11 @@ extension AppSettings {
         }
         #endif
 
+        page("Export & Import", "transfer", "backup, move, transfer, migrate, save library, restore, other server, new server, m3u, csv, file, share playlist, Sicherung, umziehen, übertragen, wiederherstellen, Datei, Playlist teilen")
+        add("transfer", nil, "Whole Library", "Export Library", "export, backup, save everything, playlists, collections, ratings, zip, exportieren, sichern, alles speichern")
+        add("transfer", nil, "From a File", "Import", "import, restore, load playlist, m3u, m3u8, csv, xspf, spotify, apple music, itunes, xml, importieren, wiederherstellen, Playlist laden")
+        add("transfer", nil, "Missing Songs", "Missing Songs", "not in library, not found, request, wanted, import, fehlende Titel, nicht gefunden, anfragen")
+
         let autoplay: Needed = ("Autoplay", "Autoplay", Player.shared.autoplay)
         page("Playback", "playback", "player, play, music, listening, controls, abspielen, Musik, hören, Steuerung")
         add("playback", nil, "Between Songs", "Between Songs", "transition, gapless, automix, mix, fade, crossfade, silence, gap, pause between songs, dj, blend, Übergang, lückenlos, überblenden, Stille, Lücke")
@@ -72,6 +80,7 @@ extension AppSettings {
         add("playback", nil, "After an Album", "After an Album", "next album, what plays after an album, same artist, artist radio, continue with, nächstes Album, gleicher Künstler", needs: [autoplay])
         add("playback", nil, "Add Similar Music As", "Add Similar Music As", "single songs, entire albums, whole albums, similar, einzelne Titel, ganze Alben, ähnliche Musik", needs: [autoplay])
         add("playback", nil, "Add to Recently Played", "Add to Recently Played", "autoplay in history, scrobble, scrobbling, count plays, play count, private, Verlauf, zählen", needs: [autoplay])
+        add("playback", nil, "Suggestions Below Playlists", "Suggestions Below Playlists", "suggest songs, suggested songs, recommendations, similar songs, playlist, Vorschläge, Empfehlungen, ähnliche Titel, Playlist")
         add("playback", nil, "Skip Back Button", "Skip Back Button", "rewind, jump back, seconds, 10 seconds, 15 seconds, 30 seconds, podcast, audiobook, zurückspulen, zurückspringen, Sekunden, Hörbuch")
         add("playback", nil, "Skip Ahead Button", "Skip Ahead Button", "fast forward, jump forward, skip forward, seconds, 10 seconds, 15 seconds, 30 seconds, podcast, audiobook, vorspulen, vorspringen, Sekunden, Hörbuch")
         if Platform.isTouch, Rating.isOn {
@@ -97,6 +106,9 @@ extension AppSettings {
         add("quality", nil, "Load Ahead", "Load Ahead", "preload, buffer, buffering, cache next songs, prefetch, stutters, interruptions, tunnel, Puffer, puffern, nächste Titel, Aussetzer, Unterbrüche")
         add("quality", nil, Platform.alsoOnMobileNet, "preload/mobile", "load ahead on cellular, preload on mobile data, 5g, lte, hotspot, data usage, mobile Daten, Datenverbrauch, unterwegs")
 
+        #if os(iOS)
+        if WatchLink.shared.isThere { page("Apple Watch", "watch", "watch, wrist, watchOS, download to watch, Uhr, Handgelenk, Musik auf der Uhr") }
+        #endif
         page("Downloads", "downloads", "offline, save, storage, space, travel, flight, cache, herunterladen, Speicher, Platz, Reise, Flug, unterwegs")
         add("downloads", nil, "Storage", "Storage", "free space, disk space, used space, how much space, size, room, full, freier Platz, Speicherplatz, belegt, voll, Grösse")
         add("downloads", nil, "Manage Downloads", "Manage Downloads", "remove downloads, delete downloads, downloaded music, list, free up space, clear downloads, Downloads löschen, geladene Musik, Platz schaffen, Liste")
@@ -134,7 +146,7 @@ extension AppSettings {
 
         #if os(macOS)
         page("Sidebar", "sidebar", "menu, navigation, left side, hide entries, customise, customize, move entries, Menü, links, Einträge ausblenden, anpassen, verschieben")
-        for part in SidebarLayout.Part.allCases { for entry in SidebarLayout.shared.all(part) { add("sidebar", .ready(part.title), .ready(entry.title), "side/" + entry.id, "sidebar entry, hide, show, Eintrag, ausblenden, einblenden") } }
+        for part in SidebarLayout.Part.allCases { for entry in SidebarLayout.shared.everything(part) { add("sidebar", .ready(part.title), .ready(entry.title), "side/" + entry.id, "sidebar entry, hide, show, Eintrag, ausblenden, einblenden") } }
         add("sidebar", nil, "Back to Standard…", "sidebar/Back to Standard…", "reset sidebar, default sidebar, restore sidebar, Seitenleiste zurücksetzen, wiederherstellen")
         #endif
 

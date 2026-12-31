@@ -322,6 +322,7 @@ struct VolumeButton: View {
         let goal = player.muted ? 0 : player.volume
         TransportButton(symbol: SpeakerSign.symbol, label: say("Volume"), size: 13, active: open, speaker: goal) { open.toggle() }
             .popover(isPresented: $open, arrowEdge: .top) {
+                VStack(spacing: 8) {
                 HStack(spacing: 10) {
                     Button { player.toggleMute() } label: {
                         SpeakerSign(level: goal).frame(width: 22, height: 18).contentShape(Rectangle())
@@ -332,7 +333,15 @@ struct VolumeButton: View {
                     SlimSlider(value: goal, range: 0...1, label: say("Volume"), live: true) { player.setVolume($0) }.frame(width: 170)
                     Text("\(Int((goal * 100).rounded()))").font(.system(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(.secondary).frame(width: 26, alignment: .trailing)
                 }
-                .padding(.horizontal, 14).padding(.vertical, 12)
+                .padding(.horizontal, 7)
+                #if os(macOS)
+                // Where the sound goes belongs to how loud it is, and takes no room in the player.
+                Divider().padding(.horizontal, 8)
+                SpeakerList { open = false }
+                #endif
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 8)
             }
             // For pictures of it: clicks made up by the dev tools don't reach the player bar's popover.
             .task {

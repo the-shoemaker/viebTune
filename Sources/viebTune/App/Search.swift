@@ -305,6 +305,6 @@ final class SongIndex {
         return out.joined(separator: "\n")
     }
 
-    private func use(_ new: NameIndex, key: String, at: Date) { index = new; self.key = key; loadedAt = at; revision += 1 }
+    private func use(_ new: NameIndex, key: String, at: Date) { index = new; self.key = key; loadedAt = at; revision += 1; SmartLists.shared.refresh(); MissingSongs.shared.look() }
     func clear() { work?.cancel(); work = nil; index = nil; key = ""; loadedAt = nil; covers = nil; try? FileManager.default.removeItem(at: Self.file); revision += 1 }
 }

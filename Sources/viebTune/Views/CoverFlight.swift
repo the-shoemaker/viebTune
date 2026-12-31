@@ -7,13 +7,17 @@ import SwiftUI
 final class CoverFlight {
     static let shared = CoverFlight()
 
-    struct Flight { let key: String, art: FlyingArt, returning: Bool; var rect: CGRect, radius: CGFloat
+    struct Flight { let key: String, art: FlyingArt, returning: Bool; var rect: CGRect, corners: RectangleCornerRadii, shade: Shade
         /// Whether a tile's covers are in its corner (0) or its middle (1).
         var middle: CGFloat = 0
         /// The play button it had under the pointer fades on the way.
         var badge: CoverBadge?, badgeStrength = 1.0
     }
-    private struct Trip { let depth: Int, key: String, art: FlyingArt, source: UUID, radius: CGFloat }
+    /// The shadow at both ends, so none appears or goes when a cover takes off or lands.
+    struct Shade { let opacity: Double, radius: CGFloat, y: CGFloat
+        static let none = Shade(opacity: 0, radius: 0, y: 0), card = Shade(opacity: 0.22, radius: 7, y: 4), page = Shade(opacity: 0.25, radius: 16, y: 8)
+    }
+    private struct Trip { let depth: Int, key: String, art: FlyingArt, source: UUID, corners: RectangleCornerRadii, shade: Shade }
 
     private(set) var flight: Flight?
     /// While a cover is in the air, its two ends are empty.
@@ -29,7 +33,7 @@ final class CoverFlight {
     @ObservationIgnored private var number = 0
     @ObservationIgnored private var arrived = false
 
-    static let side: CGFloat = 236, radius: CGFloat = 12
+    static let side: CGFloat = 236, corners = RectangleCornerRadii(topLeading: 12, bottomLeading: 12, bottomTrailing: 12, topTrailing: 12)
     private static let motion = Animation.spring(response: 0.46, dampingFraction: 0.88)
 
     func tracks(_ source: UUID) -> Bool { trips.contains { $0.source == source } }
@@ -43,19 +47,20 @@ final class CoverFlight {
     /// Where the cover in the air is going.
     @ObservationIgnored private var goal: CGRect?
 
-    func open(_ route: Route, art: FlyingArt, from source: UUID, radius: CGFloat, badge: CoverBadge? = nil) {
+    func open(_ route: Route, art: FlyingArt, from source: UUID, corners: RectangleCornerRadii, shade: Shade, badge: CoverBadge? = nil) {
         let nav = Navigator.shared, depth = nav.path.count
         guard let key = route.landing, !Platform.reduceMotion, let place = places[source], place.intersects(area) else { return nav.open(route) }
         nav.open(route)
         guard nav.path.count == depth + 1 else { return }
         trips.removeAll { $0.depth >= depth }
         // A round picture becomes a rounded square on its way.
-        let radius = min(radius, place.width / 2, place.height / 2)
-        trips.append(Trip(depth: depth, key: key, art: art, source: source, radius: radius))
+        let most = min(place.width, place.height) / 2
+        let corners = RectangleCornerRadii(topLeading: min(corners.topLeading, most), bottomLeading: min(corners.bottomLeading, most), bottomTrailing: min(corners.bottomTrailing, most), topTrailing: min(corners.topTrailing, most))
+        trips.append(Trip(depth: depth, key: key, art: art, source: source, corners: corners, shade: shade))
         hiddenSource = source; hiddenLanding = key
         // The page isn't there yet, but its cover always has the same place.
         let target = CGRect(x: area.minX + pageMargin, y: area.minY + pageTopRoom + 14, width: Self.side, height: Self.side)
-        fly(Flight(key: key, art: art, returning: false, rect: place, radius: radius, badge: badge), to: target, radius: Self.radius)
+        fly(Flight(key: key, art: art, returning: false, rect: place, corners: corners, shade: shade, badge: badge), to: target, corners: Self.corners, shade: .page)
     }
 
     /// Before the page goes.
@@ -65,7 +70,7 @@ final class CoverFlight {
         // Scrolled away at either end: nothing to fly.
         guard let from, let place = places[trip.source], from.maxY > area.minY + 30, place.intersects(area) else { return finish() }
         hiddenSource = trip.source; hiddenLanding = trip.key
-        fly(Flight(key: trip.key, art: trip.art, returning: true, rect: from, radius: Self.radius, middle: flight?.middle ?? 1), to: place, radius: trip.radius)
+        fly(Flight(key: trip.key, art: trip.art, returning: true, rect: from, corners: flight?.corners ?? Self.corners, shade: flight?.shade ?? .page, middle: flight?.middle ?? 1), to: place, corners: trip.corners, shade: trip.shade)
     }
 
     /// Another section, or a search: whatever was on its way is gone.
@@ -89,7 +94,7 @@ final class CoverFlight {
         Task { try? await Task.sleep(for: left); if now == number { settle() } }
     }
 
-    private func fly(_ new: Flight, to rect: CGRect, radius: CGFloat) {
+    private func fly(_ new: Flight, to rect: CGRect, corners: RectangleCornerRadii, shade: Shade) {
         number += 1
         goal = rect
         arrived = false
@@ -100,7 +105,7 @@ final class CoverFlight {
             try? await Task.sleep(for: .milliseconds(16))
             guard now == number else { return }
             withAnimation(.easeOut(duration: 0.26)) { flight?.badgeStrength = 0 }
-            withAnimation(Self.motion, completionCriteria: .logicallyComplete) { flight?.rect = rect; flight?.radius = radius; flight?.middle = new.returning ? 0 : 1 } completion: { [self] in
+            withAnimation(Self.motion, completionCriteria: .logicallyComplete) { flight?.rect = rect; flight?.corners = corners; flight?.shade = shade; flight?.middle = new.returning ? 0 : 1 } completion: { [self] in
                 guard now == number else { return }
                 arrived = true
                 if new.returning { settle() } else if landings[new.key] != nil { settleOnceVisible(new.key) }
@@ -140,8 +145,8 @@ struct CoverFlightLayer: View {
                     }
                 }
                     .overlay { if let badge = flight.badge { PlayBadge(badge: badge).opacity(flight.badgeStrength) } }
-                    .clipShape(.rect(cornerRadius: flight.radius, style: .continuous))
-                    .shadow(color: .black.opacity(0.28), radius: 18, y: 9)
+                    .clipShape(.rect(cornerRadii: flight.corners, style: .continuous))
+                    .shadow(color: .black.opacity(flight.shade.opacity), radius: flight.shade.radius, y: flight.shade.y)
                     .frame(width: flight.rect.width, height: flight.rect.height)
                     .position(x: flight.rect.midX - area.minX, y: flight.rect.midY - area.minY)
             }
@@ -256,12 +261,17 @@ extension Route {
 }
 
 extension Navigator {
-    func open(_ item: Item, from source: UUID, radius: CGFloat, badge: CoverBadge? = nil) { aim(at: item); if let route = Route(item) { open(route, art: .cover(item.thumb), from: source, radius: radius, badge: badge) } }
+    /// `trailing`: another radius on the right, for a cover at the left edge of a card. `lies`: flat on something, without a shadow of its own.
+    func open(_ item: Item, from source: UUID, radius: CGFloat, trailing: CGFloat? = nil, lies: Bool = false, badge: CoverBadge? = nil) {
+        aim(at: item)
+        if let route = Route(item) { open(route, art: .cover(item.thumb), from: source, radius: radius, trailing: trailing, lies: lies, badge: badge) }
+    }
 
     /// The picture that was pressed grows into the page.
-    func open(_ route: Route, art: FlyingArt, from source: UUID, radius: CGFloat, badge: CoverBadge? = nil) {
+    func open(_ route: Route, art: FlyingArt, from source: UUID, radius: CGFloat, trailing: CGFloat? = nil, lies: Bool = false, badge: CoverBadge? = nil) {
         #if os(macOS)
-        CoverFlight.shared.open(route, art: art, from: source, radius: radius, badge: badge)
+        let right = trailing ?? radius
+        CoverFlight.shared.open(route, art: art, from: source, corners: .init(topLeading: radius, bottomLeading: radius, bottomTrailing: right, topTrailing: right), shade: lies ? .none : .card, badge: badge)
         #else
         zooms[route] = source
         open(route)

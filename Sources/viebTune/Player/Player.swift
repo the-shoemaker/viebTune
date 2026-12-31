@@ -1,7 +1,7 @@
 import MediaPlayer
 import Observation
 import SwiftUI
-#if os(iOS)
+#if !os(macOS)
 import AVFAudio
 #endif
 
@@ -96,7 +96,13 @@ final class Player {
     private var originalOrder: [UUID] = []
     /// The album or playlist song that played most recently.
     private var lastContext: UUID?
-    let audio = AudioPlayer()
+    let audio: AudioPlayer = {
+        #if os(macOS)
+        // Right to the speaker that was chosen. Without a choice nobody has to ask the sound system now, which can take a moment.
+        if UserDefaults.standard.data(forKey: "speaker") != nil { _ = Speakers.shared }
+        #endif
+        return AudioPlayer()
+    }()
     private var loaded = false
     private var resumeAt: Double = 0
     private var failures = 0
@@ -122,7 +128,7 @@ final class Player {
         Task { if Equalizer.shared.isOn { Equalizer.shared.apply() } }
         audio.onEvent = { [weak self] event in MainActor.assumeIsolated { self?.handle(event) } }
         if AppInfo.showsNowPlaying { setUpRemoteCommands() }
-        #if os(iOS)
+        #if !os(macOS)
         watchAudioSession()
         #endif
     }
@@ -442,6 +448,22 @@ final class Player {
         if kbps > 0 { convert(kbps, "\(name)|mp3-\(kbps)") }
         return item
     }
+    /// Its file, for listening to a part of it. Only what's here already is kept: the rest would push out what you've really heard.
+    func file(of track: Item) -> AudioItem? {
+        guard var item = client?.audioItem(for: track, id: UUID()) else { return nil }
+        if let song = Downloads.shared.local(track) { item.cacheName = song.name; if song.name.contains("|aac-") { item.fileName = "track.m4a"; item.others = []; item.fallback = nil } else if song.name.contains("|mp3-") { item.fileName = "track.mp3" }; return item }
+        if let name = item.cacheName, !AudioCache.has(name) {
+            if let kbps = [320, 192, 128].first(where: { AudioCache.has("\(name)|mp3-\($0)") }) { item.cacheName = "\(name)|mp3-\(kbps)"; item.fileName = "track.mp3" } else { item.cacheName = nil }
+        }
+        return item
+    }
+    /// It can play without a connection.
+    func isHere(_ track: Item) -> Bool {
+        if Downloads.shared.local(track) != nil { return true }
+        guard let name = client?.cacheName(for: track) else { return false }
+        return AudioCache.has(name) || [320, 192, 128].contains { AudioCache.has("\(name)|mp3-\($0)") }
+    }
+
     /// Where the sound of the song in the player comes from. With `kbps` it's a smaller version of it.
     enum Origin { case download, kept, server }
     var origin: (from: Origin, kbps: Int?)? {
@@ -806,8 +828,9 @@ final class Player {
         queueChanged()
     }
 
-    func cycleRepeat() {
-        repeatMode = switch repeatMode { case .off: .all; case .all: .one; case .one: .off }
+    func cycleRepeat() { setRepeat(repeatMode == .off ? .all : repeatMode == .all ? .one : .off) }
+    func setRepeat(_ new: Repeat) {
+        repeatMode = new
         // What autoplay chose waits until repeating is off again.
         queueChanged()
     }
@@ -998,7 +1021,11 @@ final class Player {
         case .silenced:
             guard isPlaying else { return }
             pause()
+            #if os(watchOS)
+            LibraryStore.shared.notice = say("Choose headphones or a speaker to listen.")
+            #else
             LibraryStore.shared.notice = say("Something else is using the sound right now. Try again in a moment.")
+            #endif
         }
     }
 
@@ -1094,6 +1121,7 @@ final class Player {
     private var nowPlayingArtwork: (key: String, art: MPMediaItemArtwork)?
 
     private func updateNowPlaying() {
+        WidgetNotes.shared.playerChanged()
         guard AppInfo.showsNowPlaying else { return }
         let center = MPNowPlayingInfoCenter.default()
         guard let track else { center.nowPlayingInfo = nil; center.playbackState = .stopped; return }
@@ -1169,7 +1197,7 @@ final class Player {
 
     /// A call or another app stopped the music, not you.
     @ObservationIgnored private var interrupted = false
-    #if os(iOS)
+    #if !os(macOS)
     /// Calls and other apps pause the music; so does pulling out the headphones.
     private func watchAudioSession() {
         let center = NotificationCenter.default
@@ -1195,6 +1223,9 @@ final class Player {
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
             if reason == .oldDeviceUnavailable { MainActor.assumeIsolated { self?.pause() } }
+            #if os(watchOS)
+            if reason == .oldDeviceUnavailable { MainActor.assumeIsolated { self?.audio.forgetOutput() } }
+            #endif
         }
     }
     #endif

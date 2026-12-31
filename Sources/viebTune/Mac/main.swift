@@ -84,7 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Music keeps playing with the window closed; clicking the Dock icon brings it back.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    func applicationDidBecomeActive(_ notification: Notification) { LibraryStore.shared.lookForNews(); AppScreens.shared.check() }
+    func applicationDidResignActive(_ notification: Notification) { SettingsSync.shared.leaving() }
+    func applicationDidBecomeActive(_ notification: Notification) { LibraryStore.shared.lookForNews(); SettingsSync.shared.look(); AppScreens.shared.check() }
 
     func applicationWillTerminate(_ notification: Notification) {
         Player.shared.pause()
@@ -118,6 +119,11 @@ struct PlayerCommands: Commands {
         CommandGroup(replacing: .appSettings) { Button("Settings…") { SettingsWindow.show() }.keyboardShortcut(",") }
         CommandGroup(replacing: .newItem) {
             Button("New Playlist…") { openWindow(id: "main"); nav.prompt = .newPlaylist([]) }.keyboardShortcut("n").disabled(!LibraryStore.shared.canEdit)
+            Button("New Smart Playlist…") { openWindow(id: "main"); nav.playlistSheet = .newSmart(SmartRules(), name: "") }.keyboardShortcut("n", modifiers: [.command, .option]).disabled(!LibraryStore.shared.canEdit)
+            Button("New Playlist Folder…") { openWindow(id: "main"); nav.prompt = .newFolder(nil) }.disabled(!LibraryStore.shared.isOpen)
+            Divider()
+            Button("Import…") { openWindow(id: "main"); nav.playlistSheet = .importing }.disabled(!LibraryStore.shared.canEdit)
+            Button("Export Library…") { openWindow(id: "main"); nav.playlistSheet = .export(nil) }.disabled(!LibraryStore.shared.canEdit)
         }
         CommandGroup(after: .pasteboard) {
             Divider()

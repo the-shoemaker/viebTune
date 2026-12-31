@@ -114,6 +114,7 @@ enum DevTools {
                     }
                     exit(0)
                 }
+            case "coverhunt": Task { @MainActor in await huntCover(parts[1], rounds: parts.count > 2 ? Int(parts[2]) ?? 3 : 3, parts.count > 3 ? String(parts[3]) : ""); exit(0) } // coverhunt:/folder:rounds
             case "click": Task {
                     // Points from the top right corner, through the normal event path.
                     try? await Task.sleep(for: .seconds(2))
@@ -160,6 +161,17 @@ enum DevTools {
             case "swaptest": Task { await testSwap(); exit(0) }
             case "karaoke": Task { try? await Task.sleep(for: .seconds(1)); Karaoke.shared.turnOn() }
             case "mergetest": Task { await testMerging(); exit(0) }
+            case "playliststour": Task { await tourPlaylists(String(parts[1])); exit(0) }
+            case "folderdrags": Task { await dragFolders(String(parts[1]), parts.dropFirst(2).map { $0.split(separator: ",").compactMap { Double($0) } }); exit(0) }
+            case "playliststest": Task { await testPlaylists(); exit(0) }
+            case "transfertour": Task { await tourTransfer(String(parts[1])); exit(0) }
+            case "transfertest": Task { await testTransfer(); exit(0) }
+            case "sync": Task { await testSync(parts.dropFirst().joined(separator: ":")); exit(0) }
+            case "siritest": Task { await testSiri(); exit(0) }
+            case "widgettour": Task { await tourWidgets(parts[1]); exit(0) } // widgettour:/folder
+            case "speakerstest": Task { await testSpeakers(); exit(0) }
+            // An export from another server: importtest:/file.zip
+            case "importtest": Task { await testImport(String(parts[1])); exit(0) }
             case "featurestest": Task { await testFeatures(); exit(0) }
             case "editfilm": Task { await filmEditor(parts[1]); exit(0) }
             case "info": Task { await testInfo(parts[1]); exit(0) }
@@ -256,6 +268,46 @@ enum DevTools {
                     RunLoop.main.add(timer, forMode: .common)
                     for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] { if let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: window.frame.height - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(event, atStart: true) } }
                 } }
+            case "toasts": Task { @MainActor in // where notices are beside and without the queue, and what the menus of an album say: toasts:/folder
+                let store = LibraryStore.shared, dir = parts[1]
+                while store.albums == nil || store.playlists == nil || store.collections == nil { try? await Task.sleep(for: .milliseconds(100)) }
+                let album = store.albums![0], list = store.playlists!.first { !$0.smart }!
+                let songs = (try? await store.tracks(for: album)) ?? []
+                store.put(songs, in: list); store.createCollection("Rainy Days", with: album)
+                try? await Task.sleep(for: .seconds(3))
+                store.put([(try? await store.tracks(for: store.albums![1]))?.first].compactMap { $0 }, in: list)
+                try? await Task.sleep(for: .seconds(3))
+                Player.shared.play(songs)
+                for (name, change) in [("page", {}), ("queue", { nav.panel = .queue }), ("stage", { nav.showStage(true) }), ("wide", { nav.panel = .none })] as [(String, () -> Void)] {
+                    change(); store.notice = nil
+                    try? await Task.sleep(for: .seconds(1.5))
+                    if name == "page" { store.add(songs, to: list) } else { store.add(album, toCollection: store.collections!.first { $0.title == "Rainy Days" }!) }
+                    try? await Task.sleep(for: .seconds(1.5))
+                    print(name, store.notice ?? "-"); photograph(to: dir + "/toast-" + name + ".png")
+                }
+                for item in [album, store.albums![1], songs[0]] {
+                    let menu = NSHostingMenu(rootView: ItemMenu(item: item)); menu.update()
+                    for part in menu.items where part.title.hasPrefix("Add to P") || part.title.hasPrefix("Add to C") { part.submenu?.update(); print(item.title, "|", part.title, part.submenu?.items.map { "\($0.title)=\($0.state.rawValue)" } ?? []) }
+                }
+                exit(0)
+            }
+            case "cardfilm": Task { @MainActor in // the cover of a pinned album flies to its page and back, picture by picture: cardfilm:/folder:x:y
+                let store = LibraryStore.shared, pins = SidebarLayout.shared
+                while store.albums == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                for album in (store.albums ?? []).prefix(5) { pins.pin(album, true) }
+                HomeLayout.shared.showPins(); nav.section = .home
+                try? await Task.sleep(for: .seconds(3))
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.toolbar != nil }), parts.count > 3, let x = Double(parts[2]), let y = Double(parts[3]) else { exit(1) }
+                var n = 0
+                @MainActor func film(_ count: Int) async { for _ in 0..<count { n += 1; photograph(to: "\(parts[1])/\(String(format: "%02d", n)).png"); try? await Task.sleep(for: .milliseconds(12)) } }
+                await film(1)
+                for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] { if let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: window.frame.height - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(event, atStart: true) } }
+                await film(12); try? await Task.sleep(for: .seconds(1.5)); await film(1)
+                print("opened", nav.path.count); if nav.path.count > 0 { nav.back() }
+                await film(16); try? await Task.sleep(for: .seconds(1)); await film(1)
+                for album in (store.albums ?? []).prefix(5) { pins.pin(album, false) }
+                exit(0)
+            }
             case "fly": Task { // clicks a cover (points from the top left), films the way there and back, and compares the page before and after
                 try? await Task.sleep(for: .seconds(3))
                 guard let window = NSApp.windows.first(where: { $0.isVisible && $0.toolbar != nil }) else { return }
@@ -544,6 +596,26 @@ enum DevTools {
                     try? await Task.sleep(for: .seconds(1))
                 }
                 for (name, image) in taken { try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/tmp/qf/\(name).png")) }
+                exit(0)
+            }
+            case "toolsfilm": Task { @MainActor in // the buttons at the top right on their way between the side and the big player. toolsfilm:/folder
+                try? await Task.sleep(for: .seconds(5))
+                guard let window = NSApp.windows.first(where: { $0.toolbar != nil }) else { exit(1) }
+                typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+                let capture = unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage")!, to: Capture.self)
+                let ways: [(String, () -> Void)] = [("a-side", { nav.moveLyrics(beside: true) }), ("b-full", { nav.moveLyrics(beside: false) }), ("c-side", { nav.moveLyrics(beside: true) }), ("d-queue", { nav.toggleQueue() }), ("e-stage", { nav.showStage(true) }), ("f-closequeue", { nav.toggleQueue() }), ("g-queue", { nav.toggleQueue() }), ("h-page", { nav.showStage(false) }), ("i-close", { nav.toggleQueue() })]
+                for (name, way) in ways {
+                    var taken: [CGImage] = []
+                    way()
+                    for _ in 0..<24 { if let image = capture(.null, 1 << 3, UInt32(window.windowNumber), 1)?.takeRetainedValue() { taken.append(image) }; try? await Task.sleep(for: .milliseconds(14)) }
+                    try? await Task.sleep(for: .seconds(1.2))
+                    if let image = capture(.null, 1 << 3, UInt32(window.windowNumber), 1)?.takeRetainedValue() { taken.append(image) }
+                    for (i, image) in taken.enumerated() {
+                        let scale = CGFloat(image.width) / window.frame.width
+                        guard let part = image.cropping(to: CGRect(x: CGFloat(image.width) - 480 * scale, y: 0, width: 480 * scale, height: 60 * scale)) else { continue }
+                        try? NSBitmapImageRep(cgImage: part).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(parts[1])/\(name)-\(String(format: "%02d", i)).png"))
+                    }
+                }
                 exit(0)
             }
             case "nextfilm": Task {
@@ -1054,6 +1126,68 @@ enum DevTools {
         }
     }
 
+    /// Whether the big player still has its cover after opening, closing and changing songs in every order. Saves a picture whenever it's gone.
+    @MainActor private static func huntCover(_ folder: String, rounds: Int, _ parts2: String) async {
+        let nav = Navigator.shared, player = Player.shared, store = LibraryStore.shared
+        while store.albums == nil { try? await Task.sleep(for: .milliseconds(50)) }
+        var songs: [Item] = []
+        for album in (store.albums ?? []).prefix(6) { if let first = try? await store.tracks(for: album) { songs += first.prefix(1) } }
+        player.play(songs, startingAt: 0)
+        func pause(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
+        /// How uneven the picture is where the cover belongs. The backdrop is almost flat.
+        func contrast(_ path: String) -> Double {
+            photograph(to: path)
+            guard let data = FileManager.default.contents(atPath: path), let image = NSBitmapImageRep(data: data) else { return -1 }
+            let w = image.pixelsWide, h = image.pixelsHigh, left = Int(Double(w) * 0.12), middle = Int(Double(w) * 0.36)
+            var all: [Double] = []
+            for x in stride(from: left, to: middle, by: 9) { for y in stride(from: h / 5, to: h / 2, by: 9) { if let c = image.colorAt(x: x, y: y) { all.append(c.redComponent + c.greenComponent + c.blueComponent) } } }
+            let mean = all.reduce(0, +) / Double(max(all.count, 1))
+            return (all.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(max(all.count, 1))).squareRoot()
+        }
+        await pause(2500)
+        nav.columns = .detailOnly
+        await pause(700)
+        let ways: [(String, () async -> Void)] = [
+            ("open", { nav.showStage(true) }),
+            ("open paused", { player.pause(); nav.showStage(true) }),
+            ("twice", { nav.showStage(true); await pause(.random(in: 20...500)); nav.showStage(false); await pause(.random(in: 20...500)); nav.showStage(true) }),
+            ("song while opening", { nav.showStage(true); await pause(.random(in: 0...500)); player.next() }),
+            ("song before opening", { player.next(); await pause(.random(in: 0...500)); nav.showStage(true) }),
+            ("there and back", { nav.showStage(true); await pause(900); player.next(); await pause(.random(in: 20...650)); player.previous() }),
+            ("many songs", { nav.showStage(true); await pause(900); for _ in 0..<4 { player.next(); await pause(.random(in: 20...250)) } }),
+            ("beside and back", { nav.showStage(true); await pause(.random(in: 100...900)); nav.moveLyrics(beside: true); await pause(.random(in: 20...700)); nav.moveLyrics(beside: false) }),
+            ("queue", { nav.showStage(true); await pause(.random(in: 50...600)); nav.toggleQueue(); await pause(.random(in: 50...600)); nav.toggleQueue() }),
+            ("sidebar", { nav.showStage(true); await pause(.random(in: 50...600)); withAnimation { nav.columns = .all }; await pause(.random(in: 50...600)); withAnimation { nav.columns = .detailOnly } }),
+        ]
+        let window = NSApp.windows.first { $0.toolbar != nil }!, size = window.frame
+        func width(_ w: CGFloat, animated: Bool = false) { window.setFrame(CGRect(x: size.minX, y: size.minY, width: w, height: size.height), display: true, animate: animated) }
+        let hidden: [(String, () async -> Void)] = [
+            ("out while opening", { nav.showStage(true); await pause(.random(in: 0...300)); window.orderOut(nil); await pause(1500); window.orderFrontRegardless() }),
+            ("opened out of sight", { window.orderOut(nil); await pause(300); nav.showStage(true); await pause(1500); window.orderFrontRegardless() }),
+            ("song out of sight", { nav.showStage(true); await pause(1200); window.orderOut(nil); await pause(300); player.next(); await pause(1500); window.orderFrontRegardless() }),
+            ("songs out of sight", { nav.showStage(true); await pause(1200); window.orderOut(nil); await pause(300); for _ in 0..<3 { player.next(); await pause(800) }; window.orderFrontRegardless() }),
+            ("out as the song changes", { nav.showStage(true); await pause(1200); player.next(); await pause(.random(in: 0...400)); window.orderOut(nil); await pause(1500); window.orderFrontRegardless() }),
+            ("back as the song changes", { nav.showStage(true); await pause(1200); window.orderOut(nil); await pause(700); player.next(); window.orderFrontRegardless() }),
+            ("pause out of sight", { nav.showStage(true); await pause(1200); window.orderOut(nil); await pause(300); player.pause(); await pause(1200); window.orderFrontRegardless() }),
+            ("narrow and wide", { nav.showStage(true); await pause(.random(in: 0...900)); width(700); await pause(.random(in: 0...600)); width(size.width) }),
+            ("narrow, song, wide", { nav.showStage(true); await pause(900); width(700); player.next(); await pause(.random(in: 0...600)); width(size.width) }),
+            ("opened narrow", { width(700); await pause(300); nav.showStage(true); await pause(.random(in: 0...600)); width(size.width) }),
+            ("minimised", { nav.showStage(true); await pause(.random(in: 0...900)); window.miniaturize(nil); await pause(900); player.next(); await pause(900); window.deminiaturize(nil); await pause(900) }),
+        ]
+        for round in 0..<rounds {
+            for (i, way) in (parts2 == "hidden" ? hidden : ways).enumerated() {
+                await way.1()
+                await pause(1500)
+                let path = "\(folder)/\(round)-\(i).png", c = contrast(path)
+                note("\(round) \(way.0): \(String(format: "%.3f", c)), flight \(nav.flight == nil ? "none" : "open"), stage \(nav.stage)")
+                if nav.panel != .none { nav.panel = .none }
+                nav.showStage(false)
+                await pause(900)
+                if !player.isPlaying { player.toggle() }
+            }
+        }
+    }
+
     private static func note(_ text: String) { FileHandle.standardOutput.write(Data((text + "\n").utf8)) }
 
     /// For mock-plex.py --slow: how playback copes with files that arrive slower than they play.
@@ -1381,6 +1515,7 @@ enum DevTools {
             print(Loudness.level { try? decoder.decode($0, $1, frames: $2) } ?? [], String(format: "%.2f s", Date().timeIntervalSince(start)))
         }
         case "--probe": probe(Set(args.dropFirst(2)))
+        case "--ask": ask(args.dropFirst(2).map { $0 })
         case "--decode": decode(args.dropFirst(2).map { $0 })
         case "--seek": seek(args.dropFirst(2).map { $0 })
         case "--stems" where args.count > 3: stems(args)
@@ -1393,6 +1528,30 @@ enum DevTools {
         default: return false
         }
         return true
+    }
+
+    /// Reads from the real server, one path after another, and only from its library: --ask '/library/sections'. Prints no addresses or tokens.
+    private static func ask(_ paths: [String]) {
+        struct Kept: Decodable { var addresses: [String: String] }
+        guard let kept = (try? Data(contentsOf: AnswerCache.directory.appendingPathComponent("library.snapshot"))).flatMap({ try? JSONDecoder().decode(Kept.self, from: $0) }),
+              let servers = Keychain.read("plexServers").flatMap({ try? JSONDecoder().decode([MusicServer].self, from: Data($0.utf8)) }) else { print("nothing saved"); return }
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            for (i, server) in servers.enumerated() {
+                guard let address = kept.addresses[server.id] else { continue }
+                for path in paths where path.hasPrefix("/library/") || path.hasPrefix("/playlists") {
+                    guard let url = URL(string: address + path) else { print("bad path"); continue }
+                    var request = URLRequest(url: url, timeoutInterval: 60)
+                    request.httpMethod = "GET"
+                    for (k, v) in PlexIdentity.headers(token: server.token) { request.setValue(v, forHTTPHeaderField: k) }
+                    let got = try? await HTTP.session.data(for: request)
+                    print("### \(i) \((got?.1 as? HTTPURLResponse)?.statusCode ?? 0) \(path)")
+                    print(String(decoding: got?.0 ?? Data(), as: UTF8.self).replacingOccurrences(of: server.id, with: "SERVER").replacingOccurrences(of: server.token, with: "TOKEN"))
+                }
+            }
+            done.signal()
+        }
+        done.wait()
     }
 
     /// How fast the real server answers for the songs in the saved queue. Prints no addresses or tokens.

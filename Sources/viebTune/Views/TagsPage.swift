@@ -25,7 +25,7 @@ struct TagsPage: View {
                         let look = TileLook(hue: Self.hues[i * 5 % Self.hues.count], thumbs: covers.found[tag.id] ?? [], isArtist: kind.isArtist)
                         Tile(title: tag.title, look: look) { spot in
                             covers.hues[tag.id] = look.hue
-                            Navigator.shared.open(.tag(kind, tag), art: .tile(look), from: spot, radius: 14)
+                            Navigator.shared.open(.tag(kind, tag), art: .tile(look), from: spot, radius: 14, lies: true)
                         }
                         .itemMenu {
                             TagMenu(kind: kind, tag: tag)
@@ -161,6 +161,8 @@ struct TagPage: View {
     var body: some View {
         let of: Item.Kind = kind.isArtist ? .artist : .album, kept = filter.among(items, of), found = kept.found(by: find), look = covers.look(tag, isArtist: kind.isArtist)
         let count = kind.isArtist ? artists(items.count) : albums(items.count)
+        // Only a genre can also be asked of songs.
+        let smart: PartFilter? = kind == .albumGenres && filter["genre"].isEmpty ? { var all = filter; all["genre"] = [tag.title]; return all }() : nil
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 if find.isEmpty || sizeClass != .compact {
@@ -176,7 +178,7 @@ struct TagPage: View {
                         Spacer()
                         ArrangeControls(order: $order, options: SortOrder.options(for: of), filter: items.count > 1 ? ($filter, items, of) : nil)
                     }
-                    MusicFilterChips(filter: $filter, kind: of)
+                    MusicFilterChips(filter: $filter, kind: of, shown: order.sort(found), smart: smart)
                     if kept.isEmpty, !items.isEmpty { PartFilterEmpty(filter: $filter) } else if found.isEmpty { if find.isEmpty { Text("Nothing here yet.").foregroundStyle(.secondary) } else { NothingFound(text: find) } }
                     Covers(items: order.sort(found)).environment(\.sortedBy, order.order)
                 }

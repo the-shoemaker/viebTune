@@ -37,11 +37,36 @@ mkdir -p "$CACHE"
 
 echo "› Compiling"
 LOG="$CACHE/build.log"
-if ! swift build --package-path "$ROOT" -c release --scratch-path "$CACHE/spm" > "$LOG" 2>&1; then
+# What Shortcuts and Siri can do is read from the code while compiling. Xcode does this by itself, SwiftPM doesn't.
+VALUES="$CACHE/viebTune.swiftconstvalues"
+if ! swift build --package-path "$ROOT" -c release --scratch-path "$CACHE/spm" -Xswiftc -emit-const-values-path -Xswiftc "$VALUES" \
+  -Xswiftc -Xfrontend -Xswiftc -const-gather-protocols-file -Xswiftc -Xfrontend -Xswiftc "$ROOT/scripts/intents-protocols.json" > "$LOG" 2>&1; then
   grep -E "error:" "$LOG" | sort -u | head -30
   echo "✗ Build failed (full log: $LOG)"
   exit 1
 fi
+
+# A real certificate keeps Keychain access and permissions across rebuilds.
+IDENTITY="${VIEBTUNE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | grep -E 'Developer ID Application|Apple Development' | head -1 | awk '{print $2}' || true)}"
+# The app and its widgets share a folder. Its name begins with the team of the certificate, so without one there are no widgets.
+TEAM="${VIEBTUNE_TEAM:-}"
+if [[ -z "$TEAM" && -n "$IDENTITY" ]]; then
+  NAME="$(security find-identity -v -p codesigning | grep -F "$IDENTITY" | head -1 | sed 's/.*"\(.*\)".*/\1/')"
+  TEAM="$(security find-certificate -c "$NAME" -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null | sed -nE 's/.*OU ?= ?([A-Z0-9]{10}).*/\1/p')"
+fi
+GROUP="${TEAM:+$TEAM.$ID}"
+
+# What an app or extension can do for Shortcuts, Siri and widgets, read from the values the compiler wrote down.
+intents() { # <module> <values> <resources> <sources…>
+  local module="$1" values="$2" out="$3"; shift 3
+  find "$@" -name "*.swift" > "$CACHE/$module-sources.txt"; echo "$values" > "$CACHE/$module-values.txt"
+  xcrun appintentsmetadataprocessor --output "$out" --module-name "$module" --force \
+    --toolchain-dir "$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain" --sdk-root "$(xcrun --sdk macosx --show-sdk-path)" \
+    --xcode-version "$(xcodebuild -version | sed -n 's/Build version //p')" --platform-family macOS --deployment-target 26.0 \
+    --target-triple arm64-apple-macos26.0 --source-file-list "$CACHE/$module-sources.txt" --swift-const-vals-list "$CACHE/$module-values.txt" \
+    > "$CACHE/$module-intents.log" 2>&1 || true
+  [[ -d "$out/Metadata.appintents" ]] || { cat "$CACHE/$module-intents.log"; echo "✗ The actions for Shortcuts are missing"; exit 1; }
+}
 
 echo "› Assembling"
 STAGE="$CACHE/stage/viebTune.app"
@@ -63,10 +88,14 @@ if [[ -n "${VIEBTUNE_FEED:-}" ]]; then /usr/libexec/PlistBuddy -c "Set :SUFeedUR
 elif [[ "$ID" != "$PUBLIC_ID" || "${VIEBTUNE_DEV:-}" == 1 || "${VIEBTUNE_STORE:-}" == 1 ]]; then /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$PLIST"; fi
 # The newest entry of the release notes is the version.
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(sed -nE 's/.*Release\(version: "([^"]+)".*/\1/p' "$ROOT/Sources/viebTune/App/Releases.swift" | head -1)" "$PLIST"
+[[ -n "$GROUP" ]] && /usr/libexec/PlistBuddy -c "Add :AppGroup string $GROUP" "$PLIST"
 # Icon Composer file → layered Liquid Glass icon, plus an .icns for older places.
 xcrun actool "$ROOT/Resources/AppIcon.icon" --compile "$STAGE/Contents/Resources" --app-icon AppIcon --platform macosx \
   --minimum-deployment-target 26.0 --target-device mac --output-partial-info-plist "$CACHE/icon.plist" > "$CACHE/icon.log" 2>&1 \
   || { cat "$CACHE/icon.log"; exit 1; }
+
+# Without this, the app's actions don't show up in Shortcuts and Siri.
+intents viebTune "$VALUES" "$STAGE/Contents/Resources" "$ROOT/Sources/viebTune"
 
 # Sparkle, for updates. The app has no sandbox, so Sparkle's helpers for that stay out.
 if [[ "${VIEBTUNE_STORE:-}" != 1 ]]; then
@@ -78,12 +107,38 @@ if [[ "${VIEBTUNE_STORE:-}" != 1 ]]; then
   cp "$CACHE/spm/checkouts/Sparkle/LICENSE" "$STAGE/Contents/Resources/Sparkle.txt"
 fi
 
+# The widgets: a small program of their own inside the app. SwiftPM can't build one, the compiler alone can.
+# Not in a copy for development, or its widgets would be offered beside the real ones.
+if [[ -n "$GROUP" && ( "${VIEBTUNE_DEV:-}" != 1 || "${VIEBTUNE_WIDGETS:-}" == 1 ) ]]; then
+  WIDGETS="$STAGE/Contents/PlugIns/viebTuneWidgets.appex"
+  mkdir -p "$WIDGETS/Contents/MacOS" "$WIDGETS/Contents/Resources" "$CACHE/widgets"
+  (cd "$CACHE/widgets" && xcrun swiftc -O -wmo -parse-as-library -application-extension -swift-version 5 -module-name viebTuneWidgets \
+    -target arm64-apple-macos26.0 -sdk "$(xcrun --sdk macosx --show-sdk-path)" -module-cache-path "$CACHE/widgets/modules" \
+    -emit-const-values-path "$CACHE/widgets/widgets.swiftconstvalues" -Xfrontend -const-gather-protocols-file -Xfrontend "$ROOT/scripts/intents-protocols.json" \
+    -Xlinker -e -Xlinker _NSExtensionMain -o "$WIDGETS/Contents/MacOS/viebTuneWidgets" \
+    "$ROOT"/Sources/viebTune/Shared/*.swift "$ROOT"/Sources/Widgets/*.swift) > "$CACHE/widgets.log" 2>&1 || { grep -E "error:" "$CACHE/widgets.log" | sort -u | head -30; echo "✗ The widgets failed (full log: $CACHE/widgets.log)"; exit 1; }
+  strip -x "$WIDGETS/Contents/MacOS/viebTuneWidgets" 2>/dev/null || true
+  cp "$ROOT/Resources/Widgets.plist" "$WIDGETS/Contents/Info.plist"
+  for key in CFBundleVersion CFBundleShortVersionString; do /usr/libexec/PlistBuddy -c "Add :$key string $(/usr/libexec/PlistBuddy -c "Print :$key" "$PLIST")" "$WIDGETS/Contents/Info.plist"; done
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $ID.widgets" -c "Add :AppGroup string $GROUP" "$WIDGETS/Contents/Info.plist"
+  for folder in "$ROOT"/Resources/*.lproj; do
+    mkdir -p "$WIDGETS/Contents/Resources/${folder:t}"
+    [[ -f "$folder/Localizable.strings" ]] && cp "$folder/Localizable.strings" "$WIDGETS/Contents/Resources/${folder:t}/"
+  done
+  intents viebTuneWidgets "$CACHE/widgets/widgets.swiftconstvalues" "$WIDGETS/Contents/Resources" "$ROOT/Sources/viebTune/Shared" "$ROOT/Sources/Widgets"
+fi
+
 echo "› Signing"
-# A real certificate keeps Keychain access and permissions across rebuilds.
-IDENTITY="${VIEBTUNE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | grep -E 'Developer ID Application|Apple Development' | head -1 | awk '{print $2}' || true)}"
 SIGN=(codesign --force --sign "${IDENTITY:--}" --options runtime)
 # From the inside out.
 if [[ -n "${SPARKLE:-}" ]]; then for part in "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE"; do "${SIGN[@]}" "$part" 2>/dev/null; done; fi
+if [[ -n "$GROUP" ]]; then
+  RIGHTS="$CACHE/app.entitlements"; rm -f "$RIGHTS" "$CACHE/widgets.entitlements"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups array" -c "Add :com.apple.security.application-groups:0 string $GROUP" "$RIGHTS" > /dev/null
+  cp "$RIGHTS" "$CACHE/widgets.entitlements"; /usr/libexec/PlistBuddy -c "Add :com.apple.security.app-sandbox bool true" "$CACHE/widgets.entitlements"
+  [[ -n "${WIDGETS:-}" ]] && "${SIGN[@]}" --entitlements "$CACHE/widgets.entitlements" "$WIDGETS"
+  SIGN+=(--entitlements "$RIGHTS")
+fi
 "${SIGN[@]}" "$STAGE"
 codesign --verify --deep --strict "$STAGE"
 

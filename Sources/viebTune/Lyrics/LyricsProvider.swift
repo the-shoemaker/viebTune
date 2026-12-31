@@ -95,7 +95,8 @@ actor LyricsProvider {
 
     /// Whether songs may be looked up on the internet.
     static let setting = "lyricsOnline"
-    #if STORE
+    // The watch is always built without requests, and with this source where the iPhone has it too.
+    #if STORE && !NETEASE
     /// Asked first: the names of songs go to somebody else's server.
     static let standard = false, places = "LRCLIB"
     #else
@@ -161,7 +162,7 @@ actor LyricsProvider {
     /// Both sources in parallel; the richest valid result wins (LRCLIB on ties).
     private func search(_ track: TrackInfo) async -> Lyrics? {
         guard Self.isOn else { return nil }
-        #if STORE
+        #if STORE && !NETEASE
         return await searchLRCLIB(track)
         #else
         async let netease = NetEaseProvider.lyrics(for: track, session: session)

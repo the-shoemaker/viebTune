@@ -105,10 +105,10 @@ struct Sidebar: View {
                         VStack(alignment: .leading, spacing: 2) {
                             SidebarHeader(part: part)
                             if layout.isOpen(part) {
-                                SidebarRows(part: part, entries: entries, drop: drop) { customize() }
+                                SidebarRows(part: part, drop: drop) { customize() }
                                 if part == .playlists {
-                                    Button { nav.prompt = .newPlaylist([]) } label: { SideLabel(say("New Playlist"), "plus").padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: SidebarRows.height, alignment: .leading).contentShape(Rectangle()) }
-                                        .buttonStyle(.plain).foregroundStyle(.secondary).disabled(!store.canEdit)
+                                    Menu { NewPlaylistItems() } label: { SideLabel(say("New Playlist"), "plus").padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: SidebarRows.height, alignment: .leading).contentShape(Rectangle()) }
+                                        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).foregroundStyle(.secondary).disabled(!store.canEdit)
                                 }
                             }
                         }
@@ -239,15 +239,22 @@ private struct SidebarHeader: View {
     }
 }
 
-/// Rows that can be sorted by dragging, and pulled out of the sidebar to hide them.
+/// Rows that can be sorted by dragging, put into folders and taken out of them, and pulled out of the sidebar to hide them.
 private struct SidebarRows: View {
     static let height: CGFloat = 30
     let part: SidebarLayout.Part
-    let entries: [SidebarLayout.Entry]
     let drop: ([String], Item) -> Bool
     let customize: () -> Void
 
-    private struct Drag { let id: String, from: Int; var way: CGFloat, target: Int, out: Bool }
+    private typealias Row = SidebarLayout.Row
+    private struct Drag {
+        let id: String, from: Int
+        /// The folder it is, and the one it was in.
+        let folder: String?, home: String?
+        var way: CGSize, target: Int, out: Bool
+        /// The folder it hangs over right now.
+        var into: String?
+    }
     @State private var drag: Drag?
     @GestureState private var holding = false
     /// Put back with Escape: the rest of this drag does nothing.
@@ -256,53 +263,82 @@ private struct SidebarRows: View {
     @State private var over: String?
     private var nav: Navigator { .shared }
     private var layout: SidebarLayout { .shared }
+    private var folders: PlaylistFolders { .shared }
+    private var rows: [Row] { layout.rows(part, closed: drag?.folder) }
     /// What you've pinned says below its title what it is.
     private var height: CGFloat { part == .pinned ? 40 : Self.height }
     private var step: CGFloat { height + 1 }
 
-    private func top(_ i: Int, _ id: String) -> CGFloat {
+    private func top(_ i: Int, _ id: String, _ count: Int) -> CGFloat {
         guard let drag else { return CGFloat(i) * step }
-        if id == drag.id { return min(max(CGFloat(drag.from) * step + drag.way, -6), CGFloat(entries.count - 1) * step + 6) }
+        if id == drag.id { return min(max(CGFloat(drag.from) * step + drag.way.height, -6), CGFloat(count - 1) * step + 6) }
         let others = i > drag.from ? i - 1 : i
         return CGFloat(!drag.out && others >= drag.target ? others + 1 : others) * step
     }
 
+    /// The folder it would be in if it were let go now. Between two of a folder's playlists that's clear. Below the last one, it's where it came from,
+    /// unless it's pulled to the right (into the folder) or to the left (out of it).
+    private func parent(_ drag: Drag, _ rows: [Row]) -> String? {
+        guard drag.folder == nil else { return nil }
+        if let into = drag.into { return into }
+        let rest = rows.filter { $0.id != drag.id }
+        if let below = rest.indices.contains(drag.target) ? rest[drag.target].parent : nil { return below }
+        guard drag.target > 0, rest.indices.contains(drag.target - 1) else { return nil }
+        let above = rest[drag.target - 1]
+        guard let near = above.parent ?? above.entry.folder.flatMap({ $0.isOpen ? $0.id : nil }) else { return nil }
+        return near == drag.home ? (drag.way.width < -14 ? nil : near) : (drag.way.width > 14 ? near : nil)
+    }
+
     var body: some View {
+        let rows = rows
         ZStack(alignment: .top) {
-            Color.clear.frame(height: max(CGFloat(entries.count) * step - 1, 0))
-            ForEach(Array(entries.enumerated()), id: \.element.id) { i, entry in
-                let up = drag?.id == entry.id, out = up && drag?.out == true
+            Color.clear.frame(height: max(CGFloat(rows.count) * step - 1, 0))
+            ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                let entry = row.entry, up = drag?.id == entry.id, out = up && drag?.out == true
                 let chosen = nav.search.isEmpty && nav.section == entry.route
+                let isIn = up ? drag.flatMap { parent($0, rows) } != nil : row.parent != nil
+                // Over a folder only its cover is left, beside the name of the folder.
+                let sinks = up && drag?.into != nil
+                let isTarget = over == entry.id || (entry.folder != nil && drag?.into == entry.folder?.id)
                 HStack(spacing: 0) {
-                    SideLabel(entry.title, entry.symbol, item: entry.playlist ?? entry.pin, kind: entry.pin?.kind.title)
+                    SideLabel(sinks ? "" : entry.title, entry.folder?.isOpen == true && drag?.folder != entry.folder?.id ? "folder.fill" : entry.symbol, item: entry.playlist ?? entry.pin, kind: entry.pin?.kind.title)
                     Spacer(minLength: 4)
                     if entry.id == "downloaded", Downloads.shared.isBusy { DownloadBadge() }
                     if !out, let song = entry.song, Player.shared.track?.ratingKey == song.ratingKey { SoundBars(playing: Player.shared.isPlaying && !Player.shared.isWaiting).frame(width: 14, height: 13).transition(.opacity) }
                     if out { Image(systemName: "minus.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary).transition(.scale.combined(with: .opacity)) }
+                    else if let folder = entry.folder {
+                        Button { Haptics.tap(); folders.toggle(folder.id) } label: {
+                            Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .bold)).foregroundStyle(.secondary).rotationEffect(.degrees(folder.isOpen && drag?.folder != folder.id ? 90 : 0))
+                                .frame(width: 24, height: height).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).padding(.trailing, -6).help(folder.isOpen ? "Close folder" : "Open folder").accessibilityLabel(folder.isOpen ? "Close folder" : "Open folder")
+                    }
                 }
-                .padding(.horizontal, 8)
+                .padding(.leading, sinks ? max(width - 68, 24) : isIn ? 24 : 8).padding(.trailing, 8)
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
-                .background(.primary.opacity(over == entry.id ? 0.2 : up ? 0.14 : chosen ? 0.1 : 0), in: .rect(cornerRadius: 8, style: .continuous))
+                .background(.primary.opacity(isTarget ? 0.2 : sinks ? 0 : up ? 0.14 : chosen ? 0.1 : 0), in: .rect(cornerRadius: 8, style: .continuous))
                 .contentShape(Rectangle())
                 .onTapGesture { layout.press(entry) }
-                .gesture(sorting(entry, i))
+                .gesture(sorting(row, i))
                 .contextMenu {
                     if let song = entry.song { Button("Play", systemImage: "play") { Player.shared.play([song], startingAt: 0) } }
+                    if let folder = entry.folder { FolderItems(folder: folder); Divider() }
                     if let item = entry.playlist ?? entry.pin { ItemMenu(item: item); Divider() }
                     if entry.pin == nil { Button("Remove from Sidebar", systemImage: "minus.circle") { layout.show(entry.id, false) } }
                     Button("Customize Sidebar…", systemImage: "sidebar.left", action: customize)
                 }
                 .modifier(TakesSongs(playlist: entry.playlist, drop: drop) { over = $0 ? entry.id : over == entry.id ? nil : over })
                 .opacity(out ? 0.45 : entry.song.map(Player.shared.isAvailable) ?? true ? 1 : 0.35).scaleEffect(out ? 0.94 : 1)
-                .offset(y: top(i, entry.id))
+                .animation(.smooth(duration: 0.2), value: isIn).animation(.smooth(duration: 0.2), value: sinks).animation(.smooth(duration: 0.16), value: isTarget)
+                .offset(y: top(i, entry.id, rows.count))
                 .zIndex(up ? 1 : 0)
-                .animation(up ? nil : .spring(response: 0.3, dampingFraction: 0.84), value: top(i, entry.id))
+                .animation(up ? nil : .spring(response: 0.3, dampingFraction: 0.84), value: top(i, entry.id, rows.count))
                 .transition(.opacity)
                 .help(entry.pin.map { [$0.kind.title, [.album, .track].contains($0.kind) ? $0.artistName : ""].filter { !$0.isEmpty }.joined(separator: " • ") } ?? "")
                 .accessibilityElement(children: .combine).accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction { layout.press(entry) }
-                .accessibilityAction(named: "Move Up") { if i > 0 { layout.move(entry.id, to: i - 1, in: part) } }
-                .accessibilityAction(named: "Move Down") { if i < entries.count - 1 { layout.move(entry.id, to: i + 1, in: part) } }
+                .accessibilityAction(named: "Move Up") { step(row, -1) }
+                .accessibilityAction(named: "Move Down") { step(row, 1) }
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -310,17 +346,34 @@ private struct SidebarRows: View {
         .onDisappear { if drag != nil { DragCancel.shared.ended() } }
     }
 
-    private func sorting(_ entry: SidebarLayout.Entry, _ i: Int) -> some Gesture {
+    /// One place up or down, among those beside it.
+    private func step(_ row: Row, _ by: Int) {
+        if let home = row.parent, let list = row.entry.playlist?.ratingKey, let folder = folders.folder(home), let at = folder.lists.firstIndex(of: list) {
+            if folder.lists.indices.contains(at + by) { folders.put(list, in: home, at: at + by) }
+        } else if case let all = layout.shown(part), let at = all.firstIndex(where: { $0.id == row.id }), all.indices.contains(at + by) { layout.move(row.id, to: at + by, in: part) }
+    }
+
+    private func sorting(_ row: Row, _ i: Int) -> some Gesture {
         DragGesture(minimumDistance: 5, coordinateSpace: .global)
             .updating($holding) { _, holding, _ in holding = true }
             .onChanged { value in
                 guard !cancelled else { return }
-                if drag == nil { Haptics.lift(); drag = Drag(id: entry.id, from: i, way: 0, target: i, out: false); DragCancel.shared.began(putBack) }
-                guard var now = drag, now.id == entry.id else { return }
-                now.way = value.translation.height
-                let exact = top(i, entry.id) / step
-                if abs(exact - CGFloat(now.target)) > 0.6 { now.target = min(max(Int(exact.rounded()), 0), entries.count - 1); Haptics.tick() }
+                if drag == nil {
+                    Haptics.lift()
+                    withAnimation(.smooth(duration: 0.2)) { drag = Drag(id: row.id, from: i, folder: row.entry.folder?.id, home: row.parent, way: .zero, target: i, out: false) }
+                    DragCancel.shared.began(putBack)
+                }
+                guard var now = drag, now.id == row.id else { return }
+                now.way = value.translation
+                let rows = rows, y = min(max(CGFloat(now.from) * step + now.way.height, -6), CGFloat(rows.count - 1) * step + 6), exact = y / step
                 let out = value.location.x > width + 60
+                // Over the middle of a folder it goes in there, and nothing makes room. Near its edge it goes beside it.
+                let into = out || row.entry.playlist == nil ? nil : rows.enumerated().first { k, other in
+                    guard let folder = other.entry.folder, folder.id != now.home || !folder.isOpen else { return false }
+                    return abs(y - top(k, other.id, rows.count)) < height * 0.36
+                }?.element.entry.folder?.id
+                if into != now.into { now.into = into; if into != nil { Haptics.tick() } }
+                if into == nil, abs(exact - CGFloat(now.target)) > 0.6 { now.target = min(max(Int(exact.rounded()), 0), rows.count - 1); Haptics.tick() }
                 if out != now.out { Haptics.tick(); (out ? NSCursor.disappearingItem : .arrow).set(); withAnimation(.smooth(duration: 0.2)) { drag = { var d = now; d.out = out; return d }() } } else { drag = now }
             }
     }
@@ -336,11 +389,23 @@ private struct SidebarRows: View {
     private func finish() {
         cancelled = false
         guard let done = drag else { return }
+        let rows = rows, home = parent(done, rows)
         DragCancel.shared.ended()
         NSCursor.arrow.set()
         withAnimation(.spring(response: 0.32, dampingFraction: 0.84)) {
             drag = nil
-            if done.out { if let pin = entries.first(where: { $0.id == done.id })?.pin { layout.pin(pin, false) } else { layout.show(done.id, false) } } else if done.target != done.from { layout.move(done.id, to: done.target, in: part) }
+            guard let row = rows.first(where: { $0.id == done.id }) else { return }
+            if done.out { if let pin = row.entry.pin { layout.pin(pin, false) } else { layout.show(done.id, false) }; return }
+            guard done.target != done.from || home != done.home else { return }
+            let above = rows.filter { $0.id != done.id }.prefix(done.target)
+            if let list = row.entry.playlist?.ratingKey, let home {
+                // Behind the one above it, as hidden ones keep their places.
+                let before = done.into == nil ? above.last { $0.parent == home }?.entry.playlist?.ratingKey : nil, there = folders.folder(home)?.lists.filter { $0 != list } ?? []
+                folders.put(list, in: home, at: done.into != nil ? nil : before.flatMap { there.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
+                return
+            }
+            if let list = row.entry.playlist?.ratingKey, done.home != nil { folders.put(list, in: nil) }
+            layout.move(done.id, to: above.count { $0.parent == nil }, in: part)
         }
         Haptics.drop()
     }
@@ -360,7 +425,7 @@ struct SidebarPage: View {
     var body: some View {
         PartPage("Sidebar") {
             ForEach(SidebarLayout.Part.allCases) { part in
-                let all = layout.all(part)
+                let all = layout.everything(part)
                 if part == .pinned {
                     PartCard(part.title, note: "Albums, artists, songs and collections you want close by: choose Pin to Sidebar in their menu. Pressing a song plays it.", icons: true) {
                         ForEach(all) { entry in

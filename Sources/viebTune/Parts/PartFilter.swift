@@ -345,7 +345,7 @@ struct PartFilterField<Item: Sendable>: Identifiable, Sendable {
     }
 
     /// The question of a rule, ready to be put to every item.
-    @MainActor func test(_ rule: PartFilterRule, _ items: [Item]) -> (Item) -> Bool {
+    @MainActor func test(_ rule: PartFilterRule, _ items: [Item]) -> @Sendable (Item) -> Bool {
         switch reading {
         case .flag(let read): let read = read(items); return { read($0) == (rule.test == .yes) }
         case .text(let read):
@@ -384,13 +384,17 @@ struct PartFilterField<Item: Sendable>: Identifiable, Sendable {
     func count(_ filter: PartFilter) -> Int { groups.reduce(0) { $0 + filter[$1.id].count } + rules(filter).count }
     func isOn(_ filter: PartFilter) -> Bool { count(filter) > 0 }
 
-    func apply(_ filter: PartFilter, _ items: [Item]) -> [Item] {
-        guard isOn(filter) else { return items }
+    func apply(_ filter: PartFilter, _ items: [Item]) -> [Item] { plan(filter, items)(items) }
+    /// The same for a list so long that it's better done in the background: what has to be gathered on the main thread is, and the rest can be run anywhere.
+    func plan(_ filter: PartFilter, _ items: [Item]) -> @Sendable ([Item]) -> [Item] {
+        guard isOn(filter) else { return { $0 } }
         let picks = groups.filter { !filter[$0.id].isEmpty }.map { group in (group, filter[group.id], group.read(items)) }
         let tests = rules(filter).map { $0.field.test($0.rule, items) }
-        return items.filter { item in
-            for (group, chosen, read) in picks where !group.holds(read(item), chosen) { return false }
-            return tests.isEmpty || (filter.anyRule ? tests.contains { $0(item) } : tests.allSatisfy { $0(item) })
+        return { [any = filter.anyRule] items in
+            items.filter { item in
+                for (group, chosen, read) in picks where !group.holds(read(item), chosen) { return false }
+                return tests.isEmpty || (any ? tests.contains { $0(item) } : tests.allSatisfy { $0(item) })
+            }
         }
     }
 
@@ -478,6 +482,16 @@ struct PartFilterButton<Item: Sendable>: View {
         #endif
     }
     private var panel: some View { PartFilterPanel(kept: $filter, items: items, kit: kit, hidden: hidden).buttonStyle(.automatic).presentationCompactAdaptation(.sheet) }
+}
+
+/// What the panel holds, without the panel: for a page of its own about a filter, such as the rules of a playlist. It scrolls with the page it's on.
+struct PartFilterFields<Item: Sendable>: View {
+    @Binding var filter: PartFilter
+    let items: [Item]
+    let kit: PartFilterKit<Item>
+    /// Groups that make no sense there.
+    var hidden: Set<String> = []
+    var body: some View { PartFilterPanel(kept: $filter, items: items, kit: kit, hidden: hidden, isInline: true) }
 }
 
 /// The filters that are on, each with a way to take it away. Takes no room while there are none.
@@ -598,6 +612,7 @@ private struct PartFilterPanel<Item: Sendable>: View {
     let items: [Item]
     let kit: PartFilterKit<Item>
     let hidden: Set<String>
+    let isInline: Bool
     @ObservedObject private var saved: PartSavedFilters
     @StateObject private var state: PartFilterState
     @FocusState private var namesIt: Bool
@@ -608,34 +623,40 @@ private struct PartFilterPanel<Item: Sendable>: View {
     private let isSheet = false
     #endif
 
-    init(kept: Binding<PartFilter>, items: [Item], kit: PartFilterKit<Item>, hidden: Set<String>) {
-        _kept = kept; self.items = items; self.kit = kit; self.hidden = hidden; saved = kit.saved
+    init(kept: Binding<PartFilter>, items: [Item], kit: PartFilterKit<Item>, hidden: Set<String>, isInline: Bool = false) {
+        _kept = kept; self.items = items; self.kit = kit; self.hidden = hidden; self.isInline = isInline; saved = kit.saved
         _state = StateObject(wrappedValue: PartFilterState(kept.wrappedValue))
     }
     private var filter: PartFilter { state.filter }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                heading
-                if !saved.all.isEmpty { keptOnes }
-                if state.isNaming { nameField }
-                ForEach(kit.groups.filter { $0.style == .segments && !hidden.contains($0.id) }) { segments($0) }
-                // Before the chips: below them, in a list with many, nobody would find out that there are rules.
-                if !kit.fields.isEmpty { rules }
-                ForEach(kit.groups.filter { $0.style != .segments && $0.beside == nil && !hidden.contains($0.id) }) { chips($0) }
+        Group {
+            if isInline { parts } else {
+                ScrollView {
+                    parts.padding(20).padding(.top, isSheet ? 8 : 0).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { state.height = $0 }
+                }
+                .modifier(PartFilterSize(isSheet: isSheet, height: state.height))
             }
-            .padding(20)
-            .padding(.top, isSheet ? 8 : 0)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { state.height = $0 }
         }
         // What has a size of its own grows with `PartGrows`, the buttons and fields up to about the same.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .modifier(PartFilterSize(isSheet: isSheet, height: state.height))
         .onChange(of: state.filter) { if !filter.isLike(kept) { withAnimation(.smooth(duration: 0.3)) { kept = filter } } }
         // Taken away on the page, where its chips are.
         .onChange(of: kept) { if !kept.isLike(filter) { withAnimation(.smooth(duration: 0.3)) { state.filter = kept } } }
         .task(id: items.count) { state.choices = await PartFilterChoices.ask(kit, items) }
+    }
+
+    private var parts: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if !isInline { heading }
+            if !saved.all.isEmpty { keptOnes }
+            if state.isNaming { nameField }
+            ForEach(kit.groups.filter { $0.style == .segments && !hidden.contains($0.id) }) { segments($0) }
+            // Before the chips: below them, in a list with many, nobody would find out that there are rules.
+            if !kit.fields.isEmpty { rules }
+            ForEach(kit.groups.filter { $0.style != .segments && $0.beside == nil && !hidden.contains($0.id) }) { chips($0) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: Head

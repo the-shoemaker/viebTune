@@ -286,9 +286,10 @@ extension Mixer {
             mono.withUnsafeBufferPointer { m in
                 let base = m.baseAddress!
                 // How well the song goes on at `b` after having been at `a`.
-                func likeness(_ a: Int, _ b: Int, _ stride: Int) -> Float {
+                func likeness(_ a: Int, _ b: Int, _ step: Int) -> Float {
+                    let stride = vDSP_Stride(step)
                     var xy: Float = 0, xx: Float = 0, yy: Float = 0
-                    let n = vDSP_Length(fade / stride)
+                    let n = vDSP_Length(fade / step)
                     vDSP_dotpr(base + a, stride, base + b, stride, &xy, n); vDSP_svesq(base + a, stride, &xx, n); vDSP_svesq(base + b, stride, &yy, n)
                     return xy / ((xx * yy).squareRoot() + 1e-5)
                 }

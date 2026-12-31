@@ -97,7 +97,7 @@ struct RatedPage: View {
                 tabs(parts)
                 if !all.isEmpty { HStack { Spacer(); controls(shown, of: all) } }
                 #endif
-                if part != .playlists { PartFilterChips(filter: filter, kit: MusicFilter.kit(part.kind, isRatedPage: true)) }
+                if part != .playlists { MusicFilterChips(filter: filter, kind: part.kind, shown: shown, smart: part == .songs ? { var all = filter.wrappedValue; if all["stars"].isEmpty { all["stars"] = ["rated"] }; return all }() : nil, isRatedPage: true) }
                 if all.isEmpty {
                     if part == .songs, store.ratedSongs == nil, !store.isOffline { ProgressView().frame(maxWidth: .infinity, minHeight: 300) } else { empty(hearts) }
                 } else if shown.isEmpty {

@@ -1,14 +1,37 @@
-import ImageIO
-import PhotosUI
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// What can be opened for a playlist, over whatever page is there.
 enum PlaylistSheet: Identifiable {
     case edit(Item), fill(Item)
     /// Which one these songs should go to.
     case choose([Item])
-    var id: String { switch self { case .edit(let p): "edit" + p.id; case .fill(let p): "fill" + p.id; case .choose: "choose" } }
+    /// One that fills itself: a new one that begins with these rules, or the rules of one that's there.
+    case newSmart(SmartRules, name: String, folder: String? = nil), smart(Item)
+    /// Others that should go into it, and songs that are in it more than once.
+    case merge(Item), doubles(Item)
+    /// Another order, by how the songs sound.
+    case smooth(Item)
+    /// To a file. Nil: the whole library.
+    case export([Item]?), importing, pins
+    var id: String {
+        switch self {
+        case .edit(let p): "edit" + p.id
+        case .fill(let p): "fill" + p.id
+        case .choose: "choose"
+        case .newSmart: "newSmart"
+        case .smart(let p): "smart" + p.id
+        case .merge(let p): "merge" + p.id
+        case .doubles(let p): "doubles" + p.id
+        case .smooth(let p): "smooth" + p.id
+        case .export: "export"
+        case .importing: "import"
+        case .pins: "pins"
+        }
+    }
+    /// In a window of its own. The ones with little in them are lower.
+    var height: CGFloat { if case .export(let lists) = self { lists == nil ? 600 : 430 } else { 640 } }
+    /// The one that fits it.
+    static func editor(of item: Item) -> PlaylistSheet { item.smart && item.kind == .playlist ? .smart(item) : .edit(item) }
 }
 
 struct PlaylistSheets: ViewModifier {
@@ -21,10 +44,18 @@ struct PlaylistSheets: ViewModifier {
                 case .edit(let playlist): PlaylistEditor(playlist: playlist)
                 case .fill(let playlist): SongPicker(playlist: playlist)
                 case .choose(let tracks): PlaylistChooser(tracks: tracks)
+                case .newSmart(let rules, let name, let folder): SmartEditor(playlist: nil, rules: rules, name: name, folder: folder)
+                case .smart(let playlist): SmartEditor(playlist: playlist)
+                case .merge(let playlist): PlaylistMerger(playlist: playlist)
+                case .doubles(let playlist): DoublesSheet(playlist: playlist)
+                case .smooth(let playlist): SmoothSheet(playlist: playlist)
+                case .export(let lists): ExportSheet(lists: lists)
+                case .importing: ImportSheet()
+                case .pins: PinsSheet()
                 }
             }
             #if os(macOS)
-            .frame(width: 520, height: 600)
+            .frame(width: 540, height: sheet.height)
             #endif
         }
     }
@@ -34,16 +65,11 @@ struct PlaylistSheets: ViewModifier {
 struct NewPlaylistButton: View {
     /// With its name beside it.
     var isWide = false
+    var folder: String?
     private var store: LibraryStore { .shared }
-    private func new(_ home: String?) { Navigator.shared.prompt = .newPlaylist([], on: home) }
 
     var body: some View {
-        let homes = store.client?.homes ?? []
-        Group {
-            if homes.count > 1 {
-                Menu { ForEach(homes) { home in Button("On \(home.title)") { new(home.id) } } } label: { label }.menuIndicator(.hidden)
-            } else { Button { new(nil) } label: { label } }
-        }
+        Menu { NewPlaylistItems(folder: folder) } label: { label }.menuIndicator(.hidden)
         .buttonStyle(QuietButton(round: !isWide, small: !isWide)).fixedSize()
         .disabled(!store.canEdit)
         .help("New playlist").accessibilityLabel("New Playlist")
@@ -53,24 +79,36 @@ struct NewPlaylistButton: View {
 
 /// The part of the menu that puts songs into a playlist: the ones used last first, and all of them in a sheet once there are many.
 struct AddToPlaylistMenu: View {
+    /// What the menu is about: playlists that have it already carry a check mark.
+    var items: [Item] = []
     let withTracks: (@escaping ([Item]) -> Void) -> Void
     private var store: LibraryStore { .shared }
     private var nav: Navigator { .shared }
 
     var body: some View {
         Menu("Add to Playlist", systemImage: "text.badge.plus") {
-            let all = (store.playlists ?? []).filter { !$0.smart }
+            let all = (store.playlists ?? []).filter { list in !list.smart && !(items.count == 1 && items[0].ratingKey == list.ratingKey) }
             let recent = store.recentPlaylists.compactMap { id in all.first { $0.ratingKey == id } }
             let shown = all.count <= 12 ? all : Array((recent + all.filter { !recent.contains($0) }).prefix(8))
             Button("New Playlist…", systemImage: "plus") { withTracks { nav.prompt = .newPlaylist($0) } }
             Divider()
-            ForEach(shown) { target in Button(target.listed) { withTracks { store.add($0, to: target) } } }
+            ForEach(shown) { target in Listed(title: target.listed, share: ListMembers.shared.share(of: items, in: target)) { withTracks { store.add($0, to: target) } } }
             if shown.count < all.count {
                 Divider()
                 Button("All \(all.count) Playlists…", systemImage: "music.note.list") { withTracks { nav.playlistSheet = .choose($0) } }
             }
         }
         .disabled(!store.canEdit)
+    }
+}
+
+/// A playlist or collection in a menu: with a check mark if everything is in it already, with a dash if some of it is.
+struct Listed: View {
+    let title: String, share: ListMembers.Share
+    let add: () -> Void
+    var body: some View {
+        // Choosing it always adds. What's in it already is said then.
+        Toggle(title, sources: [Binding(get: { share != .none }, set: { _ in add() }), Binding(get: { share == .all }, set: { _ in })], isOn: \.self)
     }
 }
 
@@ -125,6 +163,8 @@ private struct PlaylistChooser: View {
     private func choices(_ playlists: [Item]) -> some View {
         ForEach(playlists) { target in
             SheetRow(cover: target.thumb, title: target.title, detail: [target.holds, target.parentTitle].compactMap { $0 }.joined(separator: " • ")) { dismiss(); after { store.add(tracks, to: target) } } end: { hovering in
+                let share = ListMembers.shared.share(of: tracks, in: target)
+                if share != .none { Text(share == .all ? "Already in it" : "Partly in it").font(.system(size: 11.5)).foregroundStyle(.secondary) }
                 Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).opacity(hovering ? 1 : 0)
             }
         }
@@ -141,6 +181,8 @@ private struct PlaylistChooser: View {
                     }
                     .lineLimit(1)
                     Spacer(minLength: 0)
+                    let share = ListMembers.shared.share(of: tracks, in: target)
+                    if share != .none { Image(systemName: share == .all ? "checkmark" : "minus").font(.body.weight(.semibold)).foregroundStyle(.secondary).accessibilityLabel(share == .all ? "Already in it" : "Partly in it") }
                 }
                 .contentShape(Rectangle())
             }
@@ -153,26 +195,38 @@ private struct PlaylistChooser: View {
 /// A question can only come up once the sheet is gone.
 @MainActor private func after(_ action: @escaping @MainActor () -> Void) { Task { try? await Task.sleep(for: .milliseconds(450)); action() } }
 
-/// Name and order of a playlist, and what's in it. Nothing is changed before Done.
+/// Name, description, picture and order of a playlist or a collection, and what's in it. Nothing is changed before Done.
 struct PlaylistEditor: View {
     let playlist: Item
     private struct Row: Identifiable, Equatable { let id: String; let track: Item }
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
+    @State private var text: String
     @State private var before: [Row]?
     @State private var rows: [Row] = []
     @State private var chosen = Set<String>()
     @State private var problem: String?
     @State private var isSaving = false
     @State private var asked: Question?
-    /// A new picture, ready to be sent.
-    @State private var picture: Data?
+    @State private var picture = LibraryStore.PictureChange.none
     @FocusState private var naming: Bool
     private var store: LibraryStore { .shared }
 
-    init(playlist: Item) { self.playlist = playlist; _name = State(initialValue: playlist.title) }
+    init(playlist: Item) { self.playlist = playlist; _name = State(initialValue: playlist.title); _text = State(initialValue: playlist.summary ?? "") }
 
-    private var isChanged: Bool { LibraryStore.name(name) ?? playlist.title != playlist.title || (before != nil && rows != before) || picture != nil }
+    private var isCollection: Bool { playlist.kind == .collection }
+    /// What's in a smart one is up to its rules.
+    private var canRemove: Bool { !playlist.smart }
+    private var canSort: Bool { canRemove && (!isCollection || store.client?.canSort(collection: playlist.ratingKey) == true) }
+    private var isChanged: Bool { LibraryStore.name(name) ?? playlist.title != playlist.title || text != playlist.summary ?? "" || (before != nil && rows != before) || picture != .none }
+    private func count(_ n: Int) -> String { !isCollection ? songs(n) : playlist.subtype == "artist" ? artists(n) : albums(n) }
+    private var hint: String? {
+        if canSort, rows.count > 1 { return isCollection ? say("Drag to change the order.") : say("Drag songs to change their order.") }
+        if isCollection, canRemove, before != nil, rows.count > 1 { return say("Your server sorts what’s in it by itself.") }
+        return nil
+    }
+    private var nothing: String { before?.isEmpty == true ? say("Nothing in it yet.") : isCollection ? say("Everything is taken out. The music itself stays.") : say("All songs are taken out. The music itself stays.") }
+    private var title: String { isCollection ? say("Edit Collection") : say("Edit Playlist") }
 
     var body: some View {
         frame
@@ -181,37 +235,33 @@ struct PlaylistEditor: View {
             .task { await load() }
     }
 
+    private var head: some View { PlaylistHead(now: playlist.thumb, isOwn: playlist.hasOwnPicture, name: $name, text: $text, picture: $picture, naming: $naming) }
+
     #if os(macOS)
     private var frame: some View {
-        SheetFrame(title: say("Edit Playlist"), cancel: { cancel() }, confirm: (say("Done"), { save() }), canConfirm: !isSaving && LibraryStore.name(name) != nil && (before != nil || isChanged)) {
+        SheetFrame(title: title, cancel: { cancel() }, confirm: (say("Done"), { save() }), canConfirm: !isSaving && LibraryStore.name(name) != nil && (before != nil || isChanged)) {
             List(selection: $chosen) {
                 ForEach(rows) { row in line(row.track).padding(.vertical, 3).tag(row.id).listRowSeparator(.hidden) }
-                    .onMove { rows.move(fromOffsets: $0, toOffset: $1); Haptics.drop() }
-                    .onDelete { rows.remove(atOffsets: $0); Haptics.tick() }
+                    .onMove(perform: canSort ? move : nil)
+                    .onDelete(perform: canRemove ? { rows.remove(atOffsets: $0); Haptics.tick() } : nil)
             }
-            .scrollContentBackground(.hidden).contentMargins(.horizontal, 7, for: .scrollContent)
+            .scrollContentBackground(.hidden).contentMargins(.horizontal, 11, for: .scrollContent)
             .onDeleteCommand { remove() }
             .overlay {
                 if before == nil {
                     if let problem { VStack(spacing: 12) { Text(problem).foregroundStyle(.secondary).multilineTextAlignment(.center); Button("Try Again") { self.problem = nil; Task { await load() } }.buttonStyle(QuietButton()) }.padding(40) } else { ProgressView().controlSize(.small) }
-                } else if rows.isEmpty { Text(before?.isEmpty == true ? "Nothing in it yet." : "All songs are taken out. The music itself stays.").foregroundStyle(.secondary) }
+                } else if rows.isEmpty { Text(nothing).foregroundStyle(.secondary) }
             }
         } below: {
-            HStack(alignment: .top, spacing: 14) {
-            PlaylistPicture(now: playlist.thumb, new: $picture, side: 64)
             VStack(alignment: .leading, spacing: 10) {
-                TextField("Name", text: $name).textFieldStyle(.plain).font(.system(size: 14, weight: .semibold)).focused($naming).onSubmit { naming = false }
-                    .padding(.horizontal, 12).frame(height: 36)
-                    .background(.primary.opacity(0.07), in: .rect(cornerRadius: 10, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(naming ? 0.22 : 0)) }
+                head
                 if let problem, before != nil { Text(problem).font(.system(size: 12)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
-                else if rows.count > 1 { Text("Drag songs to change their order.").font(.system(size: 12)).foregroundStyle(.secondary) }
-            }
+                else if let hint { Text(hint).font(.system(size: 12)).foregroundStyle(.secondary) }
             }
         } extra: {
             if isSaving { ProgressView().controlSize(.small) }
-            else if !chosen.isEmpty { Button("Remove \(chosen.count > 1 ? songs(chosen.count) : say("Song"))", systemImage: "minus.circle") { remove() }.buttonStyle(QuietButton()) }
-            else if !rows.isEmpty { Text(songs(rows.count)).font(.system(size: 12)).foregroundStyle(.secondary) }
+            else if !chosen.isEmpty, canRemove { Button("Remove \(chosen.count > 1 || isCollection ? count(chosen.count) : say("Song"))", systemImage: "minus.circle") { remove() }.buttonStyle(QuietButton()) }
+            else if !rows.isEmpty { Text(count(rows.count)).font(.system(size: 12)).foregroundStyle(.secondary) }
         }
         .disabled(isSaving)
     }
@@ -219,13 +269,7 @@ struct PlaylistEditor: View {
     private var frame: some View {
         NavigationStack {
             List(selection: $chosen) {
-                Section {
-                    HStack(spacing: 14) {
-                        PlaylistPicture(now: playlist.thumb, new: $picture, side: 72)
-                        TextField("Name", text: $name).focused($naming).font(.scaled(size: rowFont + 2, weight: .semibold)).submitLabel(.done).onSubmit { naming = false }
-                    }
-                    .selectionDisabled()
-                }
+                Section { head.selectionDisabled().listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)) }
                 if let problem, before == nil {
                     Section { VStack(spacing: 12) { Text(problem).foregroundStyle(.secondary).multilineTextAlignment(.center); Button("Try Again") { self.problem = nil; Task { await load() } } }.frame(maxWidth: .infinity).padding(.vertical, 40) }
                 } else if before == nil {
@@ -233,25 +277,26 @@ struct PlaylistEditor: View {
                 } else {
                     Section {
                         ForEach(rows) { row in line(row.track).tag(row.id) }
-                            .onMove { rows.move(fromOffsets: $0, toOffset: $1); Haptics.drop() }
-                            .onDelete { rows.remove(atOffsets: $0); Haptics.tick() }
-                    } header: { Text(songs(rows.count)) } footer: {
+                            .onMove(perform: canSort ? move : nil)
+                            .onDelete(perform: canRemove ? { rows.remove(atOffsets: $0); Haptics.tick() } : nil)
+                    } header: { Text(count(rows.count)) } footer: {
                         if let problem { Text(problem).foregroundStyle(.red) }
-                        else if rows.isEmpty { Text(before?.isEmpty == true ? "Nothing in it yet." : "All songs are taken out. The music itself stays.") }
+                        else if rows.isEmpty { Text(nothing) }
+                        else if !canSort, let hint { Text(hint) }
                     }
                 }
             }
-            .environment(\.editMode, .constant(.active))
+            .environment(\.editMode, .constant(canRemove ? .active : .inactive))
             .toolbarTitleDisplayMode(.inline).partSoftTop()
             .scrollDismissesKeyboard(.immediately)
-            .navigationTitle("Edit Playlist")
+            .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { cancel() }.disabled(isSaving) }
                 ToolbarItem(placement: .confirmationAction) {
                     if isSaving { ProgressView().controlSize(.small) } else { Button("Done") { save() }.disabled(LibraryStore.name(name) == nil || (before == nil && !isChanged)) }
                 }
                 ToolbarItemGroup(placement: .bottomBar) {
-                    if !chosen.isEmpty { Spacer(); Button("Remove \(songs(chosen.count))", role: .destructive) { remove() }.tint(.red); Spacer() }
+                    if !chosen.isEmpty, canRemove { Spacer(); Button("Remove \(count(chosen.count))", role: .destructive) { remove() }.tint(.red); Spacer() }
                 }
             }
             .disabled(isSaving)
@@ -259,26 +304,32 @@ struct PlaylistEditor: View {
     }
     #endif
 
-    private func line(_ track: Item) -> some View {
+    private func line(_ item: Item) -> some View {
         HStack(spacing: 12) {
-            Artwork(path: track.thumb, pixels: 96, shape: .rounded(5)).frame(width: 36, height: 36)
+            Artwork(path: item.thumb, pixels: 96, shape: item.kind == .artist ? .circle : .rounded(5), symbol: item.kind == .artist ? "music.microphone" : "music.note").frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: 1) {
-                Text(track.title)
-                Text(track.artistName).font(.scaled(size: rowFont - 1.5)).foregroundStyle(.secondary)
+                Text(item.title)
+                if !item.artistName.isEmpty { Text(item.artistName).font(.scaled(size: rowFont - 1.5)).foregroundStyle(.secondary) }
             }
             .lineLimit(1)
             Spacer(minLength: 0)
-            Text(track.seconds.clock).foregroundStyle(.secondary).monospacedDigit()
+            // On a phone, the title needs the room.
+            if Platform.device != "iPhone" { Text(item.kind == .track ? item.seconds.clock : item.year.map(String.init) ?? "").foregroundStyle(.secondary).monospacedDigit() }
         }
         .font(.scaled(size: rowFont))
         .accessibilityElement(children: .combine)
     }
 
+    private func fetch() async throws -> [Item] {
+        guard let client = store.client else { return [] }
+        return try await AnswerCache.$fresh.withValue(true) { isCollection ? try await client.collectionItems(playlist.ratingKey) : try await client.tracks(ofPlaylist: playlist.ratingKey) }
+    }
+
     /// Always asked for afresh: what's sorted here has to be what's there.
     private func load() async {
-        guard before == nil, let client = store.client else { return }
+        guard before == nil, store.client != nil else { return }
         do {
-            let tracks = try await AnswerCache.$fresh.withValue(true) { try await client.tracks(ofPlaylist: playlist.ratingKey) }
+            let tracks = try await fetch()
             // Every entry of a playlist has its own number, a song that's in it twice has two.
             var seen: [String: Int] = [:]
             rows = tracks.map { track in let n = seen[track.id, default: 0]; seen[track.id] = n + 1; return Row(id: n == 0 ? track.id : "\(track.id) \(n)", track: track) }
@@ -286,7 +337,9 @@ struct PlaylistEditor: View {
         } catch is CancellationError {} catch { problem = error.localizedDescription }
     }
 
+    private func move(_ from: IndexSet, _ to: Int) { rows.move(fromOffsets: from, toOffset: to); Haptics.drop() }
     private func remove() {
+        guard canRemove else { return }
         Haptics.tick()
         withAnimation { rows.removeAll { chosen.contains($0.id) }; chosen = [] }
     }
@@ -300,85 +353,14 @@ struct PlaylistEditor: View {
         guard isChanged else { return dismiss() }
         isSaving = true; problem = nil
         Task {
-            let worked = await store.edit(playlist, title: name, from: (before ?? []).map(\.track), to: rows.map(\.track), picture: picture)
+            let worked = await store.edit(playlist, title: name, text: text, from: (before ?? []).map(\.track), to: rows.map(\.track), picture: picture)
             isSaving = false
             if worked { Haptics.drop(); dismiss() } else {
                 problem = store.notice ?? say("That didn’t work.")
                 // Some of it may have arrived: go on from what's there now, with what you wanted still in the list.
-                if let now = try? await AnswerCache.$fresh.withValue(true, operation: { try await store.client?.tracks(ofPlaylist: playlist.ratingKey) }), !now.isEmpty { before = now.map { Row(id: $0.id, track: $0) } }
+                if let now = try? await fetch(), !now.isEmpty { before = now.map { Row(id: $0.id, track: $0) } }
             }
         }
-    }
-}
-
-/// The playlist's picture, and a way to another one. It's sent together with everything else.
-struct PlaylistPicture: View {
-    let now: String?
-    @Binding var new: Data?
-    let side: CGFloat
-    @State private var shown: PlatformImage?
-    #if os(macOS)
-    @State private var isChoosing = false
-    #else
-    @State private var chosen: PhotosPickerItem?
-    #endif
-
-    var body: some View {
-        #if os(macOS)
-        Button { isChoosing = true } label: { label }
-            .buttonStyle(.plain).help("Choose another picture, or drop one here")
-            .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.image]) { result in if let url = try? result.get() { take(url) } }
-            .dropDestination(for: URL.self) { urls, _ in guard let url = urls.first(where: \.isFileURL) else { return false }; take(url); return true }
-            .accessibilityLabel("Change Picture")
-        #else
-        PhotosPicker(selection: $chosen, matching: .images) { label }
-            .buttonStyle(.plain).accessibilityLabel("Change Picture")
-            .onChange(of: chosen) { _, item in Task { take(try? await item?.loadTransferable(type: Data.self)) } }
-        #endif
-    }
-
-    private var label: some View {
-        Group { if let shown { Image(platform: shown).resizable().scaledToFill() } else { Artwork(path: now, pixels: 240, shape: .rounded(0)) } }
-            .frame(width: side, height: side)
-            .clipShape(.rect(cornerRadius: 10, style: .continuous))
-            .overlay(alignment: .bottomTrailing) {
-                Image(systemName: "photo").font(.system(size: side * 0.16, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: side * 0.36, height: side * 0.36).background(.black.opacity(0.55), in: .circle).padding(4)
-            }
-            .contentShape(Rectangle())
-    }
-
-    #if os(macOS)
-    private func take(_ url: URL) {
-        let mayRead = url.startAccessingSecurityScopedResource()
-        let data = try? Data(contentsOf: url)
-        if mayRead { url.stopAccessingSecurityScopedResource() }
-        take(data)
-    }
-    #endif
-    private func take(_ data: Data?) {
-        guard let data else { return }
-        Task {
-            guard let (jpeg, image) = await Task.detached(operation: { Self.square(data) }).value else { LibraryStore.shared.notice = say("This picture can’t be opened."); return }
-            Haptics.drop()
-            withAnimation(.smooth(duration: 0.25)) { new = jpeg; shown = image }
-        }
-    }
-
-    /// The middle of it, no bigger than anything ever shows it. Where it was taken and with what stays behind.
-    nonisolated static func square(_ data: Data) -> (Data, PlatformImage)? {
-        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 2400] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let whole = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
-        let short = min(whole.width, whole.height), side = min(short, 1200)
-        guard let part = whole.cropping(to: CGRect(x: (whole.width - short) / 2, y: (whole.height - short) / 2, width: short, height: short)),
-              let canvas = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-        canvas.setFillColor(CGColor(gray: 1, alpha: 1)); canvas.fill(CGRect(x: 0, y: 0, width: side, height: side))
-        canvas.interpolationQuality = .high
-        canvas.draw(part, in: CGRect(x: 0, y: 0, width: side, height: side))
-        let out = NSMutableData()
-        guard let image = canvas.makeImage(), let file = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(file, image, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
-        return CGImageDestinationFinalize(file) ? (out as Data, PlatformImage.from(image)) : nil
     }
 }
 
@@ -526,9 +508,10 @@ struct EmptyPlaylist: View {
     }
     private func title(_ smart: Bool) -> Text { Text(smart ? "Nothing Fits Right Now" : "No Songs Yet") }
     private func hint(_ smart: Bool) -> Text {
-        Text(smart ? "Your server fills this playlist by its rules." : Platform.isTouch ? "Add some here, or from the menu of any song or album." : "Add some here, drag songs onto it in the sidebar, or use the menu of any song or album.")
+        Text(smart ? "This playlist fills itself, by its rules." : Platform.isTouch ? "Add some here, or from the menu of any song or album." : "Add some here, drag songs onto it in the sidebar, or use the menu of any song or album.")
     }
     @ViewBuilder private var button: some View {
-        if let playlist, !playlist.smart { Button("Add Songs", systemImage: "plus") { Navigator.shared.playlistSheet = .fill(playlist) }.buttonStyle(PrimaryButton()).fontWeight(.semibold).disabled(!LibraryStore.shared.canEdit) }
+        if let playlist, playlist.smart { Button("Edit Rules", systemImage: "slider.horizontal.3") { Navigator.shared.playlistSheet = .smart(playlist) }.buttonStyle(QuietButton()).fontWeight(.semibold).disabled(!LibraryStore.shared.canEdit) }
+        else if let playlist { Button("Add Songs", systemImage: "plus") { Navigator.shared.playlistSheet = .fill(playlist) }.buttonStyle(PrimaryButton()).fontWeight(.semibold).disabled(!LibraryStore.shared.canEdit) }
     }
 }

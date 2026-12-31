@@ -96,12 +96,18 @@ final class ListTests: AppTest {
 
     /// From a song's menu into a playlist.
     func testAddFromMenu() {
-        reset(); open("album:200"); pause(4)
+        reset(); open("album:2a97516c~200"); pause(4)
         picture("album")
         button("More").firstMatch.exists ? button("More").tap() : app.buttons.matching(NSPredicate(format: "label CONTAINS 'More'")).element(boundBy: 1).tap()
         pause(1); picture("album menu")
         app.buttons["Add to Playlist"].firstMatch.tap(); pause(1)
         picture("playlist chooser")
+        // The second time, viebTune says that it's in there already.
+        app.buttons["Running"].firstMatch.tap(); pause(1.5); picture("added")
+        pause(4)
+        button("More").firstMatch.exists ? button("More").tap() : app.buttons.matching(NSPredicate(format: "label CONTAINS 'More'")).element(boundBy: 1).tap()
+        pause(1); app.buttons["Add to Playlist"].firstMatch.tap(); pause(1.5); picture("already in it")
+        app.buttons["Running"].firstMatch.tap(); pause(1.2); picture("nothing twice")
     }
 
     func testRatings() {

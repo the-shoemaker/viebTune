@@ -15,7 +15,7 @@ final class Downloads {
         var name: String
         /// Made smaller once it's here, "|aac-" in the name says it has been.
         var kbps: Int?
-        var isWaitingToShrink: Bool { kbps != nil && size != nil && !name.contains("|") }
+        var isWaitingToShrink: Bool { kbps != nil && size != nil && !name.contains("|aac-") && !name.contains("|mp3-") }
         /// Bytes, once it's here.
         var size: Int64?
         var problem: String?
@@ -64,6 +64,10 @@ final class Downloads {
     #if os(macOS)
     /// Keeps the system from slowing the app down while something is on its way and its window is hidden.
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
+    #endif
+    #if os(watchOS)
+    /// The system holds it back until there's a connection it's allowed to use.
+    private var waits = false
     #endif
     private var started = false
     /// For how many looks each transfer, and all of them together, have been silent.
@@ -118,7 +122,7 @@ final class Downloads {
 
     // MARK: Asking
 
-    static func parts(_ id: String) -> [String] { id.split(separator: "+").map(String.init) }
+    nonisolated static func parts(_ id: String) -> [String] { id.split(separator: "+").map(String.init) }
 
     private func reindex() {
         songIndex = [:]; albumIndex = [:]; packIndex = [:]
@@ -182,6 +186,10 @@ final class Downloads {
         if isFull { return say("Not enough free space") }
         if !Connection.shared.isOnline { return say("Waiting for a connection") }
         if isWaitingForWiFi { return say("Waiting for Wi-Fi") }
+        #if os(watchOS)
+        if LibraryStore.shared.isOffline { return say("Waiting for the server") }
+        if waits { return say("Waiting for Wi-Fi") }
+        #endif
         return nil
     }
 
@@ -391,6 +399,19 @@ final class Downloads {
 
     // MARK: Transferring
 
+    #if os(watchOS)
+    /// Somebody looks at the app or listens, or nobody does any more. What's on its way goes on from where it was, by the other way.
+    func isNear(_ near: Bool) {
+        guard transfers.isNear != near else { return }
+        transfers.isNear = near
+        guard isSorted, isBusy, !isPaused else { return }
+        let done = DispatchSemaphore(value: 0)
+        // A moment longer awake, until the system has taken over.
+        if !near { ProcessInfo.processInfo.performExpiringActivity(withReason: "Handing over downloads") { expired in if !expired { _ = done.wait(timeout: .now() + 8) } } }
+        Task { await restart(nil); try? await Task.sleep(for: .milliseconds(500)); done.signal() }
+    }
+    #endif
+
     private func request(for song: Song, key: String) -> URLRequest? {
         guard let client = LibraryStore.shared.client, let item = client.audioItem(for: song.track, id: UUID()) else { return nil }
         let ways = [item.url] + item.others
@@ -407,6 +428,9 @@ final class Downloads {
     #if os(macOS)
     /// Each is timed from its start, so none may wait for its turn in there.
     private static let atOnce = 6
+    #elseif os(watchOS)
+    /// By itself only a few, they share a thin connection. The system gets more to work through.
+    private var atOnce: Int { transfers.isNear ? 3 : 60 }
     #else
     /// As much as is sensible: the system works through that on its own, with the app closed too.
     private static let atOnce = 300
@@ -416,7 +440,12 @@ final class Downloads {
         // Room may have been made since.
         if isFull, Storage.free > 600_000_000 { isFull = false }
         guard isSorted, !isPaused, !isFull, LibraryStore.shared.client != nil else { return }
-        let room = Self.atOnce - active.count
+        #if os(watchOS)
+        let atOnce = atOnce
+        #else
+        let atOnce = Self.atOnce
+        #endif
+        let room = atOnce - active.count
         guard room > 0 else { return }
         #if os(macOS)
         let away = LibraryStore.shared.awayTags
@@ -484,7 +513,15 @@ final class Downloads {
 
     private func handle(_ event: Transfers.Event) {
         switch event {
-        case .progress(let new): for (key, fraction) in new where active.contains(key) { fractions[key] = fraction; silence[key] = 0; quiet = 0; patience = 3 }
+        case .waiting:
+            #if os(watchOS)
+            waits = true
+            #endif
+        case .progress(let new):
+            #if os(watchOS)
+            waits = false
+            #endif
+            for (key, fraction) in new where active.contains(key) { fractions[key] = fraction; silence[key] = 0; quiet = 0; patience = 3 }
         case .finished(let key, let size): finished(key, size: size); pump()
         case .failed(let key, let problem, let wrongWay, let unreachable):
             active.remove(key); fractions[key] = nil; silence[key] = nil
@@ -544,6 +581,10 @@ final class Downloads {
                     let full = LibraryStore.shared.albums?.first { Autoplay.same($0.ratingKey, id) }?.ratingKey ?? id
                     _ = try? await client.item(full); _ = try? await client.tracks(ofAlbum: full)
                 }
+                #if os(watchOS)
+                // Their pages need a lot of room and are seldom opened on a wrist.
+                artists = []
+                #endif
                 for (id, name) in artists {
                     let artist = try? await client.item(id)
                     _ = try? await client.albums(ofArtist: id, library: library.id); _ = try? await client.tracks(ofArtist: id, library: library.id); _ = try? await client.appearances(of: name, id: id, library: library.id)
@@ -561,15 +602,33 @@ final class Downloads {
         }
     }
 
+    #if os(watchOS)
+    private nonisolated static let coverSize = 480
+    #else
+    private nonisolated static let coverSize = 1000
+    #endif
     private nonisolated static func keepCovers(_ paths: [String], _ client: any MusicClient) async {
         for path in Set(paths) where !DownloadFiles.hasCover(path) {
-            guard let request = client.imageRequest(path, size: 1000), let (data, response) = try? await HTTP.session.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
+            guard let request = client.imageRequest(path, size: coverSize), let (data, response) = try? await HTTP.session.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
             try? data.write(to: DownloadFiles.cover(path), options: .atomic)
         }
     }
 
+    /// The app was closed before all of that was here: once per start, the rest is fetched.
+    private func warmAgain() {
+        guard !hasWarmed, !LibraryStore.shared.isOffline else { return }
+        hasWarmed = true
+        let wanted = packs.map { pack in (pack: pack, covers: Set(pack.songs.compactMap { songs[$0]?.track.thumb })) }
+        Task {
+            let bare = await Task.detached(priority: .utility) { wanted.filter { $0.covers.contains { !DownloadFiles.hasCover($0) } }.map(\.pack) }.value
+            for pack in bare where !toWarm.contains(where: { $0.id == pack.id }) { warm(pack) }
+        }
+    }
+    @ObservationIgnored private var hasWarmed = false
+
     /// Playlists, artists and collections grow: new songs are fetched too.
     func lookForNews() {
+        warmAgain()
         let due = packs.filter { [.playlist, .artist, .collection].contains($0.item.kind) && Date().timeIntervalSince($0.checked) > 3 * 3600 }
         lookAgain(due)
     }
@@ -648,7 +707,7 @@ enum DownloadFiles {
 /// The transfers themselves. Their callbacks arrive on their own queue.
 final class Transfers: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     enum Event: Sendable {
-        case progress([String: Double]), finished(String, Int64), allDelivered
+        case progress([String: Double]), finished(String, Int64), allDelivered, waiting
         /// `wrongWay`: the server answered, but not with the file. Another address may have it.
         /// `unreachable`: nobody answered at all, or the connection broke off.
         case failed(String, String, wrongWay: Bool, unreachable: Bool)
@@ -662,8 +721,26 @@ final class Transfers: NSObject, URLSessionDownloadDelegate, @unchecked Sendable
     private var partial: [String: Data] = [:]
     private var fractions: [String: Double] = [:]
     private var reported = Date.distantPast
-    private var quiet: Set<Int> = []
+    private var quiet: Set<String> = []
     private var session: URLSession!
+    #if os(watchOS)
+    /// While somebody looks at the app or listens, it transfers by itself. The system takes hours over what it's asked to do in the background, above all on battery.
+    private var near: URLSession!
+    private var goesNear = true
+    var isNear: Bool { get { lock.withLock { goesNear } } set { lock.withLock { goesNear = newValue } } }
+    private var sessions: [URLSession] { [session, near] }
+    private var chosen: URLSession { isNear ? near : session }
+    #else
+    private var sessions: [URLSession] { [session] }
+    private var chosen: URLSession { session }
+    #endif
+    /// Every session counts its transfers on its own.
+    private func name(_ task: URLSessionTask, _ session: URLSession) -> String { "\(session.configuration.identifier ?? "") \(task.taskIdentifier)" }
+    private func all() async -> [(task: URLSessionTask, session: URLSession)] {
+        var all: [(task: URLSessionTask, session: URLSession)] = []
+        for session in sessions { all += await session.allTasks.map { ($0, session) } }
+        return all
+    }
 
     override init() {
         super.init()
@@ -687,6 +764,15 @@ final class Transfers: NSObject, URLSessionDownloadDelegate, @unchecked Sendable
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
+        #if os(watchOS)
+        let own = URLSessionConfiguration.default
+        own.httpCookieStorage = nil; own.urlCache = nil
+        own.httpMaximumConnectionsPerHost = 4
+        own.timeoutIntervalForRequest = 60
+        // Not over mobile data, for example: then it waits instead of failing.
+        own.waitsForConnectivity = true
+        near = URLSession(configuration: own, delegate: self, delegateQueue: queue)
+        #endif
     }
 
     private struct Label: Codable { var key: String; var file: String; var expected: Int64? }
@@ -695,7 +781,7 @@ final class Transfers: NSObject, URLSessionDownloadDelegate, @unchecked Sendable
     func start(_ request: URLRequest, key: String, file: String, expected: Int64?) {
         // Carry on where it stopped, if it's still the same address and the same rules.
         let data = lock.withLock { partial.removeValue(forKey: key + "|" + (request.url?.absoluteString ?? "") + "|\(request.allowsCellularAccess)") }
-        let task = data.map(session.downloadTask(withResumeData:)) ?? session.downloadTask(with: request)
+        let task = data.map(chosen.downloadTask(withResumeData:)) ?? chosen.downloadTask(with: request)
         task.taskDescription = (try? JSONEncoder().encode(Label(key: key, file: file, expected: expected))).map { String(decoding: $0, as: UTF8.self) }
         if let expected { task.countOfBytesClientExpectsToReceive = expected }
         task.priority = URLSessionTask.highPriority
@@ -705,9 +791,9 @@ final class Transfers: NSObject, URLSessionDownloadDelegate, @unchecked Sendable
     /// Ends everything but one transfer, the furthest along, for each of these. Tells which of them are on their way.
     func keepOnly(_ wanted: Set<String>) async -> Set<String> {
         var kept = Set<String>()
-        for task in await session.allTasks.sorted(by: { $0.countOfBytesReceived > $1.countOfBytesReceived }) where task.state == .running || task.state == .suspended {
+        for (task, session) in await all().sorted(by: { $0.task.countOfBytesReceived > $1.task.countOfBytesReceived }) where task.state == .running || task.state == .suspended {
             if let key = label(task)?.key, wanted.contains(key), kept.insert(key).inserted { continue }
-            _ = lock.withLock { quiet.insert(task.taskIdentifier) }
+            _ = lock.withLock { quiet.insert(name(task, session)) }
             task.cancel()
         }
         return kept
@@ -715,29 +801,29 @@ final class Transfers: NSObject, URLSessionDownloadDelegate, @unchecked Sendable
 
     /// Nil stops everything. What arrived so far is used again.
     func stop(_ keys: Set<String>?) async {
-        for task in await session.allTasks {
+        for (task, session) in await all() {
             guard let label = label(task), keys?.contains(label.key) ?? true, let download = task as? URLSessionDownloadTask else { continue }
-            _ = lock.withLock { quiet.insert(task.taskIdentifier) }
+            _ = lock.withLock { quiet.insert(name(task, session)) }
             download.cancel { data in if let data { self.remember(data, label.key, task) } }
         }
     }
     func hosts() async -> [String: String] {
-        await session.allTasks.reduce(into: [:]) { all, task in if let key = label(task)?.key, let host = task.originalRequest?.url?.host() { all[key] = host } }
+        await all().reduce(into: [:]) { all, one in if let key = label(one.task)?.key, let host = one.task.originalRequest?.url?.host() { all[key] = host } }
     }
     func forgetPartial() { lock.withLock { partial = [:] } }
 
     /// Nil cancels everything.
     func cancel(_ keys: Set<String>?, keepData: Bool) {
         if keys?.isEmpty == true { return }
-        session.getAllTasks { [self] tasks in
+        for session in sessions { session.getAllTasks { [self] tasks in
             for task in tasks {
                 guard let label = label(task), keys?.contains(label.key) ?? true else { continue }
-                _ = lock.withLock { quiet.insert(task.taskIdentifier) }
+                _ = lock.withLock { quiet.insert(name(task, session)) }
                 if keepData, let download = task as? URLSessionDownloadTask {
                     download.cancel { data in if let data { self.remember(data, label.key, task) } }
                 } else { task.cancel() }
             }
-        }
+        } }
     }
 
     private func remember(_ data: Data, _ key: String, _ task: URLSessionTask) {
@@ -768,18 +854,20 @@ final class Transfers: NSObject, URLSessionDownloadDelegate, @unchecked Sendable
         do {
             try FileManager.default.moveItem(at: location, to: target)
             // Readable while the phone is locked, so music goes on.
-            #if os(iOS)
+            #if !os(macOS)
             try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: target.path)
             #endif
             onEvent?(.finished(label.key, size))
-            _ = lock.withLock { quiet.insert(downloadTask.taskIdentifier) }
+            _ = lock.withLock { quiet.insert(name(downloadTask, session)) }
         } catch {}
     }
+
+    func urlSession(_ session: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) { onEvent?(.waiting) }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let label = label(task) else { return }
         // Finished or cancelled on purpose: nothing to report.
-        if lock.withLock({ quiet.remove(task.taskIdentifier) }) != nil { return }
+        if lock.withLock({ quiet.remove(name(task, session)) }) != nil { return }
         if let error = error as NSError? {
             if let data = error.userInfo[NSURLSessionDownloadTaskResumeData] as? Data { remember(data, label.key, task) }
             #if DEV

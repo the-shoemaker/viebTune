@@ -10,7 +10,7 @@ struct KaraokeButton: View {
     var body: some View {
         TransportButton(symbol: "music.microphone", label: say("Karaoke"), size: size, active: karaoke.isOn, raised: true) { shown.toggle() }
             .popover(isPresented: $shown, arrowEdge: edge) {
-                KaraokePanel().padding(18).frame(width: 300).presentationCompactAdaptation(.popover)
+                KaraokePanel().padding(18).frame(width: 300).panelOverPlayer()
             }
     }
 }

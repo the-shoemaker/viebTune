@@ -7,6 +7,7 @@
 Playlists, collections and ratings really change, until it's restarted. For tests:
     /test/reset      everything as it was at the start
     /test/off        hangs up on every request, /test/on answers again, /test/expired answers 401
+    /test/lose?album=Neon Tides   takes an album out of the library, /test/find puts it back
     /test/log        what was played, rated and changed, one line each
     /test/playlist?title=Running   its songs, one line each
 
@@ -178,6 +179,55 @@ def in_full(x):
     return dict(x, Media=[dict(m, Part=[dict(p, file=f"/volume1/Music/{x['grandparentTitle']}/{x['parentTitle']}/{x['index']:02d} {x['title']}.{p['container']}", Stream=[stream(m)]) for p in m["Part"]]) for m in x.get("Media", [])])
 
 
+def fitting(query):
+    """The songs a smart playlist's question asks for, the way a real server answers: conditions with push, or and pop, then the order and the limit."""
+    pairs = [tuple(urllib.parse.unquote(x) for x in part.split("=", 1)) for part in query.split("&")]
+    _, albums, tracks, _ = LIBRARY
+    album = {a["ratingKey"]: a for a in albums}
+    def value(t, key):
+        of, _, name = key.rpartition(".")
+        a = album[t["parentRatingKey"]]
+        if name == "decade": return a["year"] // 10 * 10
+        if name == "genre": return a["Genre"][0]["tag"]
+        if name == "audioCodec": return "pcm" if t["Media"][0]["audioCodec"].startswith("pcm") else t["Media"][0]["audioCodec"]
+        if key == "artist.title" or key == "artist.titleSort": return t["grandparentTitle"]
+        x = a if of == "album" else t
+        return x.get(name, x.get("title") if name == "titleSort" else None)
+    def test(t, key, wanted):
+        sign = next((s for s in (">>", "<<", "!", "") if key.endswith(s)))
+        got = value(t, key[:-len(sign)] if sign else key)
+        if key.rpartition(".")[2].startswith("title") or "originalTitle" in key: return (wanted.lower() in (got or "").lower()) == (sign == "")
+        if m := re.fullmatch(r"-(\d+)(d|w|mon|y)", wanted):
+            wanted = time.time() - int(m[1]) * {"d": 1, "w": 7, "mon": 30, "y": 365}[m[2]] * 86400
+            return (got or 0) < wanted if sign == "<<" else (got or 0) > wanted
+        if wanted == "-1": return got is None
+        if sign in (">>", "<<"): return ((got or 0) > float(wanted) if sign == ">>" else got is not None and got < float(wanted) or got is None and "userRating" not in key)
+        return (str(got if got is not None else 0) in wanted.split(",")) == (sign == "")
+    left, order, limit = [], "titleSort", None
+    for k, v in pairs:
+        if k == "type": continue
+        if k == "sort": order = v
+        elif k == "limit": limit = int(v)
+        else: left.append((k, v))
+    def group(at):
+        parts = [[]]
+        while at < len(left):
+            k, v = left[at]; at += 1
+            if k == "push": inner, at = group(at); parts[-1].append(inner)
+            elif k == "pop": break
+            elif k == "or": parts.append([])
+            else: parts[-1].append(lambda t, k=k, v=v: test(t, k, v))
+        return (lambda t: any(all(c(t) for c in p) for p in parts)), at
+    fits, _ = group(0)
+    found = [t for t in tracks if fits(t)]
+    if order.startswith("random"): random.shuffle(found)
+    else:
+        for part in reversed(order.split(",")):
+            key, _, down = part.partition(":")
+            found.sort(key=lambda t: (lambda v: (v is not None, v if v is not None else 0))(value(t, key)), reverse=down == "desc")
+    return [t["ratingKey"] for t in found[:limit]]
+
+
 def converted(path, kbps):
     """The song as an MP3 of that size, made once."""
     song = next((t for t in LIBRARY[2] if t["ratingKey"] == path.split("/")[-1]), None)
@@ -229,7 +279,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
-        q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query, keep_blank_values=True).items()}
         p = url.path
         if self.control(p, q): return
         artists, albums, tracks, parts = LIBRARY
@@ -273,9 +323,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p == "/library/sections/1/collections": return self.box(Metadata=[self.collection(k) for k in STATE.collections])
         if m := re.fullmatch(r"/library/collections/(\d+)/children", p): return self.box(Metadata=[known[k] for k in STATE.collections.get(m[1], dict(items=[]))["items"]])
         if p == "/playlists": return self.box(Metadata=[self.playlist(k) for k in STATE.playlists])
+        if (m := re.fullmatch(r"/playlists/(\d+)", p)) and m[1] in STATE.playlists: return self.box(Metadata=[self.playlist(m[1], full=True)])
         if m := re.fullmatch(r"/playlists/(\d+)/items", p):
             if m[1] not in STATE.playlists: return self.reply(b"{}", status=404)
-            return self.box(Metadata=[dict(known[k], playlistItemID=n) for n, k in STATE.playlists[m[1]]["items"]])
+            return self.box(Metadata=[dict(known[k], playlistItemID=n) for n, k in self.entries(m[1])])
         if p == "/hubs/search": return self.box(Hub=[dict(Metadata=[x for x in everything if q["query"].lower() in x["title"].lower()][:25])])
         if m := re.fullmatch(r"/library/metadata/(\d+)(/children)?", p):
             if m[2]: return self.box(Metadata=[x for x in albums + tracks if x["parentRatingKey"] == m[1]])
@@ -301,6 +352,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p.startswith("/test/"):
             what = p[6:]
             if what == "reset": STATE.reset()
+            elif what == "lose": STATE.lose(q["album"])
+            elif what == "find": STATE.find()
             elif what in ("off", "on", "expired"): STATE.mood = what
             text = "\n".join(STATE.log) if what == "log" else "\n".join(f"{n} {TITLES[k]}" for l in STATE.playlists.values() if l["title"] == q.get("title") for n, k in l["items"]) if what == "playlist" else STATE.mood
             self.reply(text.encode(), "text/plain")
@@ -309,13 +362,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if STATE.mood == "expired" and p != "/identity" and not p.startswith("/photo"): self.reply(b"<h1>401 Unauthorized</h1>", "text/html", 401); return True
         return False
 
-    def playlist(self, key):
+    def entries(self, key):
+        """What's in it right now: a smart one is asked anew every time."""
         l = STATE.playlists[key]
-        return dict(ratingKey=key, key=f"/playlists/{key}/items", type="playlist", title=l["title"], leafCount=len(l["items"]), smart=l["smart"], **({"thumb": l["thumb"]} if "thumb" in l else {}), **({"composite": f"/cover/{(int(key) * 5 % 34 if ARGS.demo else int(key) % 60):02d}"} if l["items"] else {}))
+        return [(int(key) * 10000 + n, k) for n, k in enumerate(fitting(l["query"]))] if "query" in l else l["items"]
+
+    def playlist(self, key, full=False):
+        l = dict(STATE.playlists[key]); l["items"] = self.entries(key)
+        return dict(summary=l.get("summary", ""), **(dict(content=l["uri"]) if full and "uri" in l else {}), ratingKey=key, key=f"/playlists/{key}/items", type="playlist", title=l["title"], leafCount=len(l["items"]), smart=l["smart"], **({"thumb": l["thumb"]} if "thumb" in l else {}), **({"composite": f"/cover/{(int(key) * 5 % 34 if ARGS.demo else int(key) % 60):02d}"} if l["items"] else {}))
 
     def collection(self, key):
         c = STATE.collections[key]
-        return dict(ratingKey=key, key="/x", type="collection", subtype=c["subtype"], title=c["title"], childCount=len(c["items"]), thumb="/cover/20")
+        return dict(ratingKey=key, key="/x", type="collection", subtype=c["subtype"], title=c["title"], childCount=len(c["items"]), summary=c.get("summary", ""), thumb=c.get("thumb", "/cover/20"))
 
     def songs_in(self, uri):
         """Albums, artists and the whole library stand for their songs, as on a real server."""
@@ -326,7 +384,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def change(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         url = urllib.parse.urlparse(self.path)
-        q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query, keep_blank_values=True).items()}
         p, verb = url.path, self.command
         if self.control(p, q): return
         S = STATE
@@ -335,12 +393,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # Real ones want something to put in.
             if "uri" not in q: return no(400)
             key = S.number()
+            if q.get("smart") == "1":
+                S.playlists[key] = dict(title=q["title"], smart=True, items=[], uri=q["uri"], query=q["uri"].split("?", 1)[1])
+                self.note("created smart", q["title"], S.playlists[key]["query"], len(self.entries(key)))
+                return self.box(Metadata=[self.playlist(key)])
             S.playlists[key] = dict(title=q["title"], smart=False, items=[(int(S.number()), k) for k in self.songs_in(q["uri"])])
             self.note("created", q["title"], len(S.playlists[key]["items"]))
             return self.box(Metadata=[self.playlist(key)])
         if m := re.fullmatch(r"/playlists/(\d+)(/items)?(?:/(\d+))?(/move)?", p):
             l = S.playlists.get(m[1])
             if not l: return no(404)
+            if m[2] and not m[3] and verb == "PUT" and l["smart"] and "?" in q["uri"]:
+                l["uri"], l["query"] = q["uri"], q["uri"].split("?", 1)[1]; self.note("new rules for", l["title"], l["query"], len(self.entries(m[1])))
+                return self.box(Metadata=[self.playlist(m[1])])
             if m[2] and l["smart"]: return no(400)
             if m[4]:
                 at = [n for n, _ in l["items"]]
@@ -355,11 +420,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif m[2] and verb == "DELETE": l["items"] = []; self.note("emptied", l["title"])
             elif m[2]: new = self.songs_in(q["uri"]); l["items"] += [(int(S.number()), k) for k in new]; self.note("added to", l["title"], len(new))
             elif verb == "DELETE": del S.playlists[m[1]]; self.note("deleted", l["title"])
+            elif "summary" in q: l["summary"] = q["summary"]; self.note("described", l["title"], "as", q["summary"])
             else: self.note("renamed", l["title"], "to", q["title"]); l["title"] = q["title"]
             return self.box(Metadata=[self.playlist(m[1])] if m[1] in S.playlists else [])
         if (m := re.fullmatch(r"/library/metadata/(\d+)/posters", p)) and verb == "POST":
-            if m[1] not in S.playlists or not body.startswith(b"\xff\xd8"): return no(400)
-            S.playlists[m[1]]["thumb"] = "/cover/33"; self.note("picture for", S.playlists[m[1]]["title"], self.headers.get("Content-Type"))
+            l = S.playlists.get(m[1]) or S.collections.get(m[1])
+            if not l or not body.startswith(b"\xff\xd8"): return no(400)
+            l["thumb"] = "/cover/33"; self.note("picture for", l["title"], self.headers.get("Content-Type"))
+            return self.box()
+        if (m := re.fullmatch(r"/library/metadata/(\d+)/thumb", p)) and verb == "DELETE":
+            l = S.playlists.get(m[1]) or S.collections.get(m[1])
+            if not l: return no(404)
+            l.pop("thumb", None); self.note("no picture for", l["title"])
+            return self.box()
+        if (m := re.fullmatch(r"/library/metadata/(\d+)/prefs", p)) and m[1] in S.collections: return self.box()
+        if m := re.fullmatch(r"/library/collections/(\d+)/items/(\d+)/move", p):
+            c = S.collections.get(m[1])
+            if not c or m[2] not in c["items"] or ("after" in q and q["after"] not in c["items"]): return no(404)
+            c["items"].remove(m[2]); c["items"].insert(c["items"].index(q["after"]) + 1 if "after" in q else 0, m[2])
+            self.note("moved in collection", c["title"])
             return self.box()
         if p == "/library/collections" and verb == "POST":
             key = S.number(); S.collections[key] = dict(title=q["title"], subtype={"8": "artist", "9": "album"}[q["type"]], items=q["uri"].rsplit("/", 1)[1].split(","))
@@ -376,6 +455,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if (m := re.fullmatch(r"/library/metadata/(\d+)", p)) and m[1] in S.collections and "title.value" in q:
             S.collections[m[1]]["title"] = q["title.value"]; self.note("renamed collection to", q["title.value"])
             return self.box()
+        if (m := re.fullmatch(r"/library/metadata/(\d+)", p)) and m[1] in S.collections and "summary.value" in q:
+            S.collections[m[1]]["summary"] = q["summary.value"]; self.note("described", S.collections[m[1]]["title"], "as", q["summary.value"])
+            return self.box()
         no(404)
 
     do_POST = do_PUT = do_DELETE = change
@@ -387,7 +469,22 @@ class State:
 
     def number(self): self.last += 1; return str(self.last)
 
+    lost = []
+    def lose(self, title):
+        """An album that isn't in the library anymore, for /test/find to bring back."""
+        _, albums, tracks, _ = LIBRARY
+        gone = [x for x in albums if x["title"] == title] + [x for x in tracks if x["parentTitle"] == title]
+        State.lost += [(x, (albums if x["type"] == "album" else tracks).index(x)) for x in gone]
+        keys = {x["ratingKey"] for x in gone}
+        albums[:] = [x for x in albums if x["ratingKey"] not in keys]; tracks[:] = [x for x in tracks if x["ratingKey"] not in keys]
+        for l in self.playlists.values(): l["items"] = [e for e in l["items"] if e[1] not in keys]
+        for c in self.collections.values(): c["items"] = [k for k in c["items"] if k not in keys]
+    def find(self):
+        for x, at in State.lost: (LIBRARY[1] if x["type"] == "album" else LIBRARY[2]).insert(at, x)
+        State.lost = []
+
     def reset(self):
+        self.find()
         artists, albums, tracks, _ = LIBRARY
         for x in artists + albums + tracks:
             if "_rating" not in x: x["_rating"] = x.get("userRating")
@@ -425,6 +522,8 @@ if __name__ == "__main__":
     if not args.demo:
       for n, stars in ((0, 10), (3, 8), (7, 10), (12, 6), (20, 9), (31, 2)): LIBRARY[2][n]["userRating"] = stars
     LIBRARY[0][0]["userRating"] = 10
+    for t in LIBRARY[2]:
+        for part in t["Media"][0]["Part"]: part["file"] = f"/volume1/Music/{t['grandparentTitle']}/{t['parentTitle']}/{t['index']:02d} {t['title']}.{part['container']}"
     TITLES = {t["ratingKey"]: t["title"] for t in LIBRARY[2]}
     STATE = State()
     Handler.chaos = args.chaos

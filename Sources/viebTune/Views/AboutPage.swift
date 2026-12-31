@@ -15,7 +15,7 @@ extension AppInfo {
     /// What the app sends where, in words anybody understands. PRIVACY.md says the same.
     private static var privacyParts: [PartApp.Text] {
         var all: [PartApp.Text] = [
-            .init("On your device", "\(name) has no account, no ads and no tracking. Your settings, play history, downloads and found lyrics stay on this device. Sign-ins are kept in the Keychain."),
+            .init("On your device", "\(name) has no account, no ads and no tracking. Your settings, play history, downloads and found lyrics stay on this device. If you turn on the sync, your settings and folders are also kept on your own music server. Sign-ins are kept in the Keychain."),
             .init("Your music server", "The app talks to the Plex or Jellyfin server you sign in to. It asks for your music and tells the server what you play, rate and change, the way every player for it does."),
             .init("Plex", "If you use Plex, signing in and finding your servers go through plex.tv. Plex’s own privacy policy applies there."),
             .init("Lyrics", "While looking up lyrics online is on, title, artist, album and length of the songs you play or download are sent to \(LyricsProvider.places). You can turn it off under Settings › Lyrics."),

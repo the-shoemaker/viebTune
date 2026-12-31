@@ -242,7 +242,7 @@ struct FolderPage: View {
                 .onTapGesture { run() }
                 #endif
                 .contextMenu { if entry.kind == .folder { FolderMenu(folder: entry, open: run) } else { Button("Play", systemImage: "play", action: run); FadeInItem(play: run); MixItem(song: entry); ItemMenu(item: entry) } }
-                .modifier(DragSong(key: entry.ratingKey, on: entry.kind == .track))
+                .modifier(Draggable(list: nil, id: entry.ratingKey, key: entry.ratingKey, isTouched: entry.kind == .track))
                 .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction(.default, run)
         }
     }

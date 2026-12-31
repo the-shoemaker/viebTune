@@ -1,0 +1,17 @@
+"Play ${music} in ${applicationName}" = "Spiel ${music} in ${applicationName}";
+"Play ${music} with ${applicationName}" = "Spiel ${music} mit ${applicationName}";
+"Play something in ${applicationName}" = "Spiel etwas in ${applicationName}";
+"Shuffle my library in ${applicationName}" = "Spiel meine Mediathek zufällig in ${applicationName}";
+"Shuffle ${applicationName}" = "Spiel ${applicationName} zufällig";
+"Play my library in ${applicationName}" = "Spiel meine Mediathek in ${applicationName}";
+"Go on playing in ${applicationName}" = "Spiel weiter in ${applicationName}";
+"Resume ${applicationName}" = "${applicationName} fortsetzen";
+"Continue ${applicationName}" = "Mach weiter mit ${applicationName}";
+"Start a radio in ${applicationName}" = "Starte ein Radio in ${applicationName}";
+"Play more like this in ${applicationName}" = "Spiel mehr davon in ${applicationName}";
+"Favorite this song in ${applicationName}" = "Merk dir diesen Song in ${applicationName}";
+"I like this song in ${applicationName}" = "Dieser Song gefällt mir in ${applicationName}";
+"Set a sleep timer in ${applicationName}" = "Stell einen Sleeptimer in ${applicationName}";
+"Start the sleep timer in ${applicationName}" = "Starte den Sleeptimer in ${applicationName}";
+"What’s playing in ${applicationName}" = "Was läuft in ${applicationName}";
+"Which song is this in ${applicationName}" = "Welcher Song ist das in ${applicationName}";

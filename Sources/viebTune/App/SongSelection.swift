@@ -116,7 +116,7 @@ struct SelectionMenu: View {
         Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { chosen.take(player.playNext) }
         Button("Add to Queue", systemImage: "text.append") { chosen.take(player.addToQueue) }
         Divider()
-        AddToPlaylistMenu { run in chosen.take(run) }
+        AddToPlaylistMenu(items: chosen.songs) { run in chosen.take(run) }
         Button("Download", systemImage: "arrow.down.circle") { chosen.take { Downloads.shared.add($0) } }
         if let playlist = chosen.playlist, !playlist.smart {
             Divider()

@@ -7,11 +7,24 @@ enum AppSettings {
     /// Something that needs the library: on iPhone the settings close first, on the Mac its window comes to the front.
     static var leave: (@escaping @MainActor () -> Void) -> Void = { $0() }
 
+    /// Opens them at a page, from anywhere.
+    static func show(_ page: String) {
+        #if os(macOS)
+        SettingsWindow.show(page)
+        #else
+        nav.open(page); Navigator.shared.showsSettings = true
+        #endif
+    }
+
     static var groups: [[PartTab]] {
         var first = [PartTab("general", "General", "gearshape"), PartTab("library", "Servers", "server.rack")]
         #if !STORE
         first.append(PartTab("requests", "Requests", "tray.and.arrow.down"))
         #endif
+        #if os(iOS)
+        if WatchLink.shared.isThere { first.append(PartTab("watch", "Apple Watch", "applewatch", value: WatchLink.shared.holdings.flatMap { $0.used > 0 ? $0.used.formatted(.byteCount(style: .file)) : nil })) }
+        #endif
+        first.append(PartTab("transfer", "Export & Import", "arrow.up.arrow.down.square"))
         var look = [PartTab("appearance", "Appearance", "paintpalette"), PartTab("pages", "Pages", "square.grid.2x2")]
         #if os(macOS)
         look.append(PartTab("sidebar", "Sidebar", "sidebar.left"))
@@ -28,11 +41,17 @@ enum AppSettings {
         switch id {
         case "library": ServersPage()
         case "requests": RequestSettings()
+        case "transfer": TransferPage()
+        case "transfer/missing": MissingPage()
         case "playback": PlaybackPage()
         case "equalizer": EqualizerPage()
         case "quality": QualityPage()
         case "downloads": DownloadsPage()
         case "downloads/list": DownloadManager()
+        case "watch":
+            #if os(iOS)
+            WatchPage()
+            #endif
         case "appearance": AppearancePage()
         case "pages": PagesPage()
         case "sidebar":

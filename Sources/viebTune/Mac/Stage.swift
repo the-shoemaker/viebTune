@@ -102,7 +102,7 @@ struct Stage: View {
     }
 
     private func artwork(_ side: CGFloat, radius: CGFloat) -> some View {
-        Melting(key: player.track?.thumb, isPicture: true) { Artwork(path: player.track?.thumb, pixels: 1200, shape: .rounded(radius)) }
+        MeltingCover(path: player.track?.thumb, pixels: 1200, shape: .rounded(radius))
             .tellsWhySilent(radius: radius)
             .modifier(CoverPlace(id: "stage", space: space))
             .frame(width: side, height: side)
@@ -133,7 +133,8 @@ struct Stage: View {
             TransportButton(symbol: "list.bullet", label: say("Queue"), size: 14, active: nav.panel == .queue, raised: true) { nav.toggleQueue() }
             PlayingMenu(size: 14)
             Spacer(minLength: 12)
-            Volume(room: slider ? 1 : 0, tint: .white, width: 110)
+            SpeakerButton()
+            Volume(room: slider ? 1 : 0, tint: .white, width: 84)
         }
         .padding(.leading, -8)
     }
